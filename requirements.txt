@@ -1,0 +1,12 @@
+# 主应用（app.py）仅使用 Python 标准库，无需安装。
+#
+# 微信聊天导出工具所需：
+zstandard
+cryptography
+#
+# 语音转换与转写（可选，按需安装）：
+# pysilk
+# faster-whisper
+# modelscope
+# torch
+

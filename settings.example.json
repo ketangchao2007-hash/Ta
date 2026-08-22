@@ -1,0 +1,11 @@
+{
+  "api_base": "https://api.openai.com/v1",
+  "api_key": "",
+  "model": "",
+  "temperature": 0.8,
+  "persona_name": "她",
+  "my_name": "我",
+  "max_examples": 20,
+  "persona_description": ""
+}
+

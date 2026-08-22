@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ta · 网页聊天</title>
+  <style>
+    :root {
+      --bg: #f3f4f7;
+      --panel: #ffffff;
+      --line: #e4e6eb;
+      --text: #1f2329;
+      --muted: #7a808c;
+      --accent: #4f7cff;
+      --accent-soft: #eef3ff;
+      --her: #e7f7ef;
+      --me: #e9f0ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .app {
+      display: grid;
+      grid-template-columns: minmax(280px, 360px) 1fr;
+      height: 100vh;
+    }
+    .login-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(31, 35, 41, 0.32);
+      backdrop-filter: blur(8px);
+    }
+    .login-box {
+      width: min(360px, 100%);
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 26px 24px;
+      box-shadow: 0 18px 50px rgba(31, 35, 41, 0.18);
+    }
+    .login-box h1 {
+      font-size: 24px;
+      margin: 0 0 6px;
+    }
+    .login-sub {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 0 0 16px;
+    }
+    .login-error {
+      color: #b42318;
+      font-size: 12px;
+      min-height: 18px;
+      margin-top: 8px;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      padding: 22px 20px;
+      overflow: auto;
+    }
+    aside h1 {
+      font-size: 20px;
+      margin: 0 0 6px;
+    }
+    aside .subtitle {
+      color: var(--muted);
+      font-size: 13px;
+      margin-bottom: 20px;
+      line-height: 1.5;
+    }
+    .card {
+      background: #fafbfc;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .card h2 {
+      font-size: 14px;
+      margin: 0 0 12px;
+    }
+    label {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      margin: 10px 0 5px;
+    }
+    input, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 9px 10px;
+      font-size: 14px;
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+    input:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+    textarea { resize: vertical; min-height: 72px; }
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 13px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--accent);
+      color: white;
+      width: 100%;
+    }
+    button.secondary {
+      background: #fff;
+      color: var(--text);
+      border: 1px solid var(--line);
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .card.locked {
+      opacity: 0.48;
+      filter: grayscale(0.55);
+    }
+    .card.locked input,
+    .card.locked textarea,
+    .card.locked button {
+      pointer-events: none;
+      background: #eef0f3;
+      color: #9aa0a6;
+    }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .topbar {
+      padding: 14px 22px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .topbar b { color: var(--text); }
+    .chat {
+      flex: 1;
+      overflow: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .message {
+      max-width: 72%;
+      padding: 10px 13px;
+      border-radius: 16px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 15px;
+    }
+    .message.user {
+      align-self: flex-end;
+      background: var(--me);
+      border-bottom-right-radius: 4px;
+    }
+    .message.assistant {
+      align-self: flex-start;
+      background: var(--her);
+      border-bottom-left-radius: 4px;
+    }
+    .message.error {
+      align-self: center;
+      background: #fff0f0;
+      color: #b42318;
+      max-width: 90%;
+      font-size: 13px;
+    }
+    .empty {
+      margin: auto;
+      text-align: center;
+      color: var(--muted);
+    }
+    .composer {
+      display: flex;
+      gap: 10px;
+      padding: 14px 20px 20px;
+      background: var(--panel);
+      border-top: 1px solid var(--line);
+    }
+    .composer textarea {
+      flex: 1;
+      min-height: 48px;
+      max-height: 160px;
+    }
+    .composer button { width: 86px; }
+    .status {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+      min-height: 18px;
+    }
+    @media (max-width: 760px) {
+      .app { grid-template-columns: 1fr; height: auto; }
+      aside { border-right: 0; border-bottom: 1px solid var(--line); }
+      main { height: 80vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside>
+      <h1>Ta</h1>
+      <div class="subtitle">先导入你和她的聊天记录，再配置 AI 接口。所有数据只保存在本机。</div>
+
+      <section class="card">
+        <h2>聊天数据</h2>
+        <div class="row">
+          <button class="secondary" id="importBtn">导入 JSON</button>
+          <button class="secondary" id="exportBtn">导出当前数据</button>
+        </div>
+        <input type="file" id="fileInput" accept=".json,application/json" hidden>
+        <div class="status" id="dataStatus">尚未导入聊天记录</div>
+      </section>
+
+      <section class="card" id="aiCard">
+        <h2>AI 接口</h2>
+        <label>接口地址</label>
+        <input id="apiBase" placeholder="https://api.openai.com/v1">
+        <label>API Key</label>
+        <input id="apiKey" type="password" placeholder="已配置则不填写可保留原 Key">
+        <label>模型名称</label>
+        <input id="model" placeholder="例如 gpt-4o-mini / deepseek-chat">
+      </section>
+
+      <section class="card" id="styleCard">
+        <h2>角色与风格</h2>
+        <div class="row">
+          <div>
+            <label>她</label>
+            <input id="personaName" placeholder="她">
+          </div>
+          <div>
+            <label>我</label>
+            <input id="myName" placeholder="我">
+          </div>
+        </div>
+        <label>温度</label>
+        <input id="temperature" type="number" min="0" max="2" step="0.1" value="0.8">
+        <label>风格示例条数</label>
+        <input id="maxExamples" type="number" min="0" max="200" step="1" value="20">
+        <label>补充设定（可选）</label>
+        <textarea id="personaDescription" placeholder="例如：她说话习惯用“哈哈哈哈”、喜欢发短句和表情。"></textarea>
+      </section>
+
+      <button id="saveBtn">保存设置</button>
+    </aside>
+
+    <main>
+      <div class="chat" id="chat">
+        <div class="empty">把聊天记录导入后，就可以开始和“她”聊天。</div>
+      </div>
+      <div class="composer">
+        <textarea id="input" placeholder="说点什么…"></textarea>
+        <button id="sendBtn">发送</button>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let history = [];
+    let sending = false;
+
+    function setSectionLocked(locked) {
+      ["aiCard", "styleCard"].forEach((id) => {
+        const card = $(id);
+        card.classList.toggle("locked", locked);
+        card.querySelectorAll("input, textarea, button").forEach((el) => {
+          el.disabled = locked;
+        });
+      });
+      $("saveBtn").disabled = locked;
+    }
+
+    function setStatus(text, isError = false) {
+      $("dataStatus").textContent = text;
+      $("dataStatus").style.color = isError ? "#b42318" : "#7a808c";
+    }
+
+    function appendMessage(role, content, isError = false) {
+      const chat = $("chat");
+      const empty = chat.querySelector(".empty");
+      if (empty) empty.remove();
+      const div = document.createElement("div");
+      div.className = `message ${isError ? "error" : role}`;
+      div.textContent = content;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return div;
+    }
+
+    async function loadState() {
+      const res = await fetch("/api/state");
+      const data = await res.json();
+      const s = data.settings || {};
+      $("apiBase").value = s.api_base || "";
+      $("model").value = s.model || "";
+      $("personaName").value = s.persona_name || "她";
+      $("myName").value = s.my_name || "我";
+      $("temperature").value = s.temperature ?? 0.8;
+      $("maxExamples").value = s.max_examples ?? 20;
+      $("personaDescription").value = s.persona_description || "";
+      $("apiKey").placeholder = s.has_api_key ? "已配置，留空保持不变" : "请填写 API Key";
+      if (data.stats?.has_data) {
+        setStatus(`已导入 ${data.stats.messages} 条消息`);
+      }
+    }
+
+    async function saveSettings() {
+      const payload = {
+        api_base: $("apiBase").value.trim(),
+        model: $("model").value.trim(),
+        persona_name: $("personaName").value.trim() || "她",
+        my_name: $("myName").value.trim() || "我",
+        temperature: Number($("temperature").value || 0.8),
+        max_examples: Number($("maxExamples").value || 20),
+        persona_description: $("personaDescription").value.trim(),
+      };
+      const key = $("apiKey").value.trim();
+      if (key) payload.api_key = key;
+
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "保存失败");
+        return;
+      }
+      $("apiKey").value = "";
+      $("apiKey").placeholder = data.has_api_key ? "已配置，留空保持不变" : "请填写 API Key";
+      setStatus("设置已保存");
+      loadState();
+    }
+
+    async function importData() {
+      const file = $("fileInput").files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const value = JSON.parse(text);
+        const res = await fetch("/api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(value),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "导入失败");
+        setStatus(`导入成功：${data.message_count} 条消息`);
+        loadState();
+      } catch (err) {
+        setStatus(`导入失败：${err.message}`, true);
+      }
+    }
+
+    async function sendMessage() {
+      const text = $("input").value.trim();
+      if (!text || sending) return;
+      sending = true;
+      $("sendBtn").disabled = true;
+      $("input").value = "";
+      appendMessage("user", text);
+      history.push({ role: "user", content: text });
+      const loading = appendMessage("assistant", "正在输入…");
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: history }),
+        });
+        const data = await res.json();
+        loading.remove();
+        if (!res.ok || !data.ok) {
+          appendMessage("assistant", data.error || "请求失败", true);
+        } else {
+          appendMessage("assistant", data.content);
+          history.push({ role: "assistant", content: data.content });
+        }
+      } catch (err) {
+        loading.remove();
+        appendMessage("assistant", `网络错误：${err.message}`, true);
+      } finally {
+        sending = false;
+        $("sendBtn").disabled = false;
+        $("input").focus();
+      }
+    }
+
+    $("saveBtn").addEventListener("click", saveSettings);
+    $("importBtn").addEventListener("click", () => $("fileInput").click());
+    $("fileInput").addEventListener("change", importData);
+    $("exportBtn").addEventListener("click", () => {
+      window.location.href = "/api/export";
+    });
+    $("sendBtn").addEventListener("click", sendMessage);
+    $("input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendMessage();
+      }
+    });
+
+    loadState();
+  </script>
+</body>
+</html>

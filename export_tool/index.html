@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>微信聊天导出工具</title>
+  <style>
+    :root {
+      --bg: #f3f4f7;
+      --panel: #ffffff;
+      --line: #e4e6eb;
+      --text: #1f2329;
+      --muted: #7a808c;
+      --accent: #2f7d5d;
+      --accent-soft: #eaf5ef;
+      --danger: #b42318;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+    h1 { font-size: 26px; margin: 0 0 8px; }
+    .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 20px; line-height: 1.6; }
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .card h2 { font-size: 16px; margin: 0 0 12px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .status { min-height: 20px; font-size: 13px; margin-top: 10px; color: var(--muted); }
+    .status.ok { color: #1f7a4d; }
+    .status.err { color: var(--danger); }
+    button {
+      border: 0;
+      border-radius: 9px;
+      padding: 9px 12px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #fff;
+      color: var(--text);
+      border: 1px solid var(--line);
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 12px;
+      align-items: center;
+    }
+    input {
+      flex: 1;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 9px 10px;
+      font-size: 14px;
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+    input:focus { border-color: var(--accent); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      font-size: 13px;
+    }
+    th { background: #fafbfc; color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: 0; }
+    .tag {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .tag.group { background: #eef3ff; color: #3f67c5; }
+    .empty { padding: 32px; text-align: center; color: var(--muted); background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; }
+    @media (max-width: 760px) {
+      .steps { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>微信聊天导出工具</h1>
+    <div class="subtitle">从你自己的微信本地数据库中导出聊天记录为 JSON。程序只在本机运行，不会上传聊天记录。</div>
+
+    <div class="steps">
+      <div class="card">
+        <h2>1. 检查数据</h2>
+        <div class="muted" id="dbDir">正在检测…</div>
+        <div class="status" id="stateStatus"></div>
+        <button class="secondary" id="refreshStateBtn">重新检测</button>
+      </div>
+      <div class="card">
+        <h2>2. 提取密钥</h2>
+        <div class="muted">需要以管理员权限运行本工具，微信需保持登录。</div>
+        <div class="status" id="extractStatus"></div>
+        <button id="extractBtn">提取密钥</button>
+      </div>
+      <div class="card">
+        <h2>3. 解密数据库</h2>
+        <div class="muted">解密到你本机的工具数据目录，不会修改微信原始文件。</div>
+        <div class="status" id="decryptStatus"></div>
+        <button id="decryptBtn">解密数据库</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom: 18px;">
+      <h2>选择会话并导出</h2>
+      <div class="toolbar">
+        <input id="filter" placeholder="搜索备注、昵称或微信号">
+        <button class="secondary" id="refreshChatsBtn">刷新会话列表</button>
+      </div>
+      <div id="chatArea"><div class="empty">解密完成后，这里会显示可导出的会话。</div></div>
+    </div>
+
+    <div class="card">
+      <h2>操作日志</h2>
+      <div id="log" class="muted">等待操作…</div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let chats = [];
+
+    function log(text, isError = false) {
+      const el = $("log");
+      el.textContent = text;
+      el.style.color = isError ? "#b42318" : "#7a808c";
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, options);
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "操作失败");
+      }
+      return data;
+    }
+
+    async function refreshState() {
+      try {
+        const data = await api("/api/state");
+        const s = data.state;
+        $("dbDir").textContent = s.db_dir || "未检测到微信数据目录";
+        $("stateStatus").textContent = s.keys_exist
+          ? `已保存 ${s.key_count} 个数据库密钥`
+          : "还没有保存密钥";
+        $("stateStatus").className = "status " + (s.keys_exist ? "ok" : "");
+        if (s.decrypted_exist) {
+          $("decryptStatus").textContent = "数据库已解密";
+          $("decryptStatus").className = "status ok";
+          await refreshChats();
+        } else {
+          $("decryptStatus").textContent = "还没有解密数据库";
+          $("decryptStatus").className = "status";
+        }
+      } catch (err) {
+        $("stateStatus").textContent = err.message;
+        $("stateStatus").className = "status err";
+      }
+    }
+
+    async function extractKeys() {
+      $("extractBtn").disabled = true;
+      $("extractStatus").textContent = "正在扫描微信进程内存，请稍候…";
+      $("extractStatus").className = "status";
+      try {
+        const data = await api("/api/extract", { method: "POST" });
+        $("extractStatus").textContent = `提取完成，匹配 ${data.result.matched} 个数据库`;
+        $("extractStatus").className = "status ok";
+        log("密钥提取完成。");
+        await refreshState();
+      } catch (err) {
+        $("extractStatus").textContent = err.message;
+        $("extractStatus").className = "status err";
+        log("密钥提取失败：" + err.message, true);
+      } finally {
+        $("extractBtn").disabled = false;
+      }
+    }
+
+    async function decryptDbs() {
+      $("decryptBtn").disabled = true;
+      $("decryptStatus").textContent = "正在解密数据库，通常需要几秒到几十秒…";
+      $("decryptStatus").className = "status";
+      try {
+        await api("/api/decrypt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ force: false }),
+        });
+        $("decryptStatus").textContent = "解密完成";
+        $("decryptStatus").className = "status ok";
+        log("数据库解密完成。");
+        await refreshChats();
+      } catch (err) {
+        $("decryptStatus").textContent = err.message;
+        $("decryptStatus").className = "status err";
+        log("解密失败：" + err.message, true);
+      } finally {
+        $("decryptBtn").disabled = false;
+      }
+    }
+
+    async function refreshChats() {
+      try {
+        const data = await api("/api/chats");
+        chats = data.chats || [];
+        renderChats();
+        log(`已加载 ${chats.length} 个会话。`);
+      } catch (err) {
+        $("chatArea").innerHTML = `<div class="empty">${err.message}</div>`;
+        log("加载会话失败：" + err.message, true);
+      }
+    }
+
+    function renderChats() {
+      const area = $("chatArea");
+      const keyword = $("filter").value.trim().toLowerCase();
+      const list = chats.filter((c) => {
+        const hay = `${c.username} ${c.display_name} ${c.remark} ${c.nick_name}`.toLowerCase();
+        return !keyword || hay.includes(keyword);
+      });
+      if (!list.length) {
+        area.innerHTML = '<div class="empty">没有匹配的会话。</div>';
+        return;
+      }
+      const rows = list.map((c) => {
+        const tag = c.is_chatroom
+          ? '<span class="tag group">群聊</span>'
+          : '<span class="tag">单聊</span>';
+        return `<tr>
+          <td>${escapeHtml(c.display_name || c.username)}</td>
+          <td>${escapeHtml(c.username)}</td>
+          <td>${tag}</td>
+          <td>${c.count}</td>
+          <td>${escapeHtml(c.first_time || "")} ~ ${escapeHtml(c.last_time || "")}</td>
+          <td><button data-username="${escapeHtml(c.username)}">导出 JSON</button></td>
+        </tr>`;
+      }).join("");
+      area.innerHTML = `<table>
+        <thead><tr><th>显示名</th><th>微信号</th><th>类型</th><th>消息数</th><th>时间范围</th><th>操作</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+      area.querySelectorAll("button[data-username]").forEach((btn) => {
+        btn.addEventListener("click", () => exportChat(btn.dataset.username));
+      });
+    }
+
+    async function exportChat(username) {
+      log(`正在导出 ${username} …`);
+      try {
+        const data = await api("/api/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username }),
+        });
+        log(`导出成功：${data.result.message_count} 条消息\n文件：${data.result.path}`);
+      } catch (err) {
+        log("导出失败：" + err.message, true);
+      }
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    $("refreshStateBtn").addEventListener("click", refreshState);
+    $("extractBtn").addEventListener("click", extractKeys);
+    $("decryptBtn").addEventListener("click", decryptDbs);
+    $("refreshChatsBtn").addEventListener("click", refreshChats);
+    $("filter").addEventListener("input", renderChats);
+
+    refreshState();
+  </script>
+</body>
+</html>
