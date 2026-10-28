@@ -39,13 +39,16 @@ def fmt_time(ts):
 
 def main():
     if len(sys.argv) < 3:
-        print("usage: sample_chat.py <message_dir> <username> [limit_each]")
+        print("usage: sample_chat.py <message_dir> <username> [limit_each] [self_wxid]")
         raise SystemExit(2)
 
     sys.stdout.reconfigure(encoding="utf-8")
     message_dir = Path(sys.argv[1])
     username = sys.argv[2]
     limit_each = int(sys.argv[3]) if len(sys.argv) > 3 else 15
+    self_wxid = sys.argv[4] if len(sys.argv) > 4 else ""
+    if not self_wxid:
+        print("提示：未提供 self_wxid，将无法把你自己发的消息标记为“我”。")
 
     suffix = hashlib.md5(username.encode("utf-8")).hexdigest()
     table = f"Msg_{suffix}"
@@ -69,7 +72,7 @@ def main():
         }
         self_rowid = None
         for rid, name in name2id.items():
-            if name == "wxid_zpzni9c3u6fg22":
+            if self_wxid and name == self_wxid:
                 self_rowid = rid
                 break
 

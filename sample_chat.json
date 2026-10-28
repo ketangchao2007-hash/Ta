@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "persona_name": "她",
+    "my_name": "我"
+  },
+  "messages": [
+    {
+      "sender": "我",
+      "content": "今天怎么样？",
+      "timestamp": "2026-01-01 12:00:00"
+    },
+    {
+      "sender": "她",
+      "content": "还行呀哈哈 就是有点累",
+      "timestamp": "2026-01-01 12:00:10"
+    },
+    {
+      "sender": "我",
+      "content": "那你早点休息",
+      "timestamp": "2026-01-01 12:00:20"
+    },
+    {
+      "sender": "她",
+      "content": "知道啦 你也别熬夜",
+      "timestamp": "2026-01-01 12:00:30"
+    }
+  ]
+}

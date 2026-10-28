@@ -1,0 +1,39 @@
+# 私密数据：绝不提交
+settings.json
+.env
+data/
+voice/
+知识库/
+*.log
+*.err
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.wav
+*.mp3
+*.m4a
+*.silk
+*.pth
+*.ckpt
+*.safetensors
+*.zip
+
+# 微信私密数据
+export_tool/data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller 打包产物
+build/build/
+build/dist/
+dist/
+*.spec.bak
+
+# 系统
+.DS_Store
+Thumbs.db

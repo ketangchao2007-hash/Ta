@@ -49,12 +49,15 @@ def fmt_time(ts):
 
 def main():
     if len(sys.argv) < 4:
-        print("usage: export_chat_json.py <message_dir> <username> <output.json>")
+        print("usage: export_chat_json.py <message_dir> <username> <output.json> [self_wxid]")
         raise SystemExit(2)
 
     message_dir = Path(sys.argv[1])
     username = sys.argv[2]
     output_path = Path(sys.argv[3])
+    self_wxid = sys.argv[4] if len(sys.argv) > 4 else ""
+    if not self_wxid:
+        print("提示：未提供 self_wxid，将无法把你自己发的消息标记为“我”。")
 
     suffix = hashlib.md5(username.encode("utf-8")).hexdigest()
     table = f"Msg_{suffix}"
@@ -75,7 +78,7 @@ def main():
 
         self_rowid = None
         for row in conn.execute("select rowid, user_name from Name2Id"):
-            if row["user_name"] == "wxid_zpzni9c3u6fg22":
+            if self_wxid and row["user_name"] == self_wxid:
                 self_rowid = row["rowid"]
                 break
 

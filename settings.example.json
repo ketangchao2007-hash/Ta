@@ -6,6 +6,27 @@
   "persona_name": "她",
   "my_name": "我",
   "max_examples": 20,
-  "persona_description": ""
+  "persona_description": "",
+  "voice_engine": "short_clone",
+  "gpt_sovits_dir": "",
+  "voice_enabled": false,
+  "voice_sovits_path": "",
+  "voice_gpt_path": "",
+  "voice_ref_audio": "",
+  "voice_ref_text": "",
+  "voice_lang": "zh",
+  "voice_api_port": 9880,
+  "cloud_tts_url": "https://api.openai.com/v1/audio/speech",
+  "cloud_tts_api_key": "",
+  "cloud_tts_model": "",
+  "cloud_tts_voice": "",
+  "cloud_tts_format": "mp3",
+  "training_list": "",
+  "training_wav_dir": "",
+  "daily_report_instruction": "请根据今天的日程、待办和可选对话记录，总结今天完成的重要事项、时间安排和状态，指出还没有完成的事情，并给出具体、不过度说教的明日建议。",
+  "daily_report_include_chat": true,
+  "daily_report_auto": false,
+  "daily_report_auto_time": "21:30",
+  "proactive_reminders": true
 }
 
