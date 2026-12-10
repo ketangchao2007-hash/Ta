@@ -6,7 +6,29 @@
 
 > 请仅在拥有数据、且用于正当用途时使用本工具；请勿用于冒充他人、骚扰或侵犯隐私。
 
+## 团队信息
+
+| 项目 | 内容 |
+| --- | --- |
+| 项目名称 | Ta：本地人格化 AI 伙伴 |
+| 参赛成员 | 柯唐超 |
+| 学号 | 20260406140 |
+| 项目角色 | 项目负责人、产品设计、开发、测试与文档 |
+| 项目形式 | 单人项目 |
+
+## 技术架构
+
+Ta 采用“浏览器前端 + 本地 Python 服务 + 本地数据层 + 可替换外部 AI 服务”的分层结构：
+
+- `index.html` 负责聊天、语音、知识图谱、日程和设置界面。
+- `app.py` 提供本地 HTTP API，组装上下文并调度模型、语音和文件操作。
+- `database.py` 使用 SQLite 保存聊天、记忆、候选记忆、日程和日报。
+- `knowledge.py` 管理 Markdown Vault、双向链接、动态图谱和 Obsidian 增量索引。
+- `export_tool/` 负责微信数据库读取、单聊/群聊识别和 JSON/ZIP 导出。
+- 模型通过兼容 OpenAI Chat Completions 的接口接入，语音支持短音频克隆、GPT-SoVITS 和云端 TTS。
+
 完整的设计说明、架构图和测试记录见 [`docs/Ta-设计报告.docx`](docs/Ta-设计报告.docx)。
+提交版技术文档见 [`docs/Ta-技术文档.pdf`](docs/Ta-技术文档.pdf)。
 
 ## 两种使用方式
 
@@ -29,6 +51,23 @@
 ```powershell
 python check_env.py
 ```
+
+## 环境变量与配置模板
+
+- `.env.example` 仅包含可选端口配置，不包含任何密钥。
+- Windows PowerShell 可设置 `$env:TA_PORT="8000"` 后运行源码。
+- 微信导出工具可选使用 `TA_EXPORT_PORT`，默认端口为 `8001`。
+- 复制 `settings.example.json` 为 `settings.json`，再填写 AI 接口、API Key 和模型名称。
+- `settings.json`、`data/`、`voice/`、模型权重和聊天记录均不得提交到 Git。
+
+依赖说明：
+
+- 主应用：Python 3.10+，核心功能只使用标准库。
+- 微信聊天导出：`zstandard`、`cryptography`。
+- 本机语音：GPT-SoVITS 独立环境、底模和 ffmpeg。
+- 可选转写：faster-whisper、pysilk、modelscope、torch 等，按实际引擎安装。
+
+完整依赖清单见 [`requirements.txt`](requirements.txt)。
 
 ## 三步开始聊天
 
@@ -202,6 +241,10 @@ python check_env.py
 ## Obsidian 知识库与可视化
 
 - 点右上角「知识图谱」打开可视化面板。
+- 顶部「OBSIDIAN DIRECT VAULT」可以直接发现并接入本机已有 Vault，不需要先导出 ZIP。
+- 接入后可选择是否把 Ta 原有的上传资料复制到该 Vault；长期记忆会直接写成 Markdown。
+- Obsidian 中新增、修改或删除的笔记，点「同步 Vault 与图谱」后即可更新 Ta 的索引。
+- 「在 Obsidian 打开」会调用 `obsidian://` 协议打开当前 Vault；断开只切回内置知识库，不删除外部文件。
 - 可以上传 `.md`、`.txt`、`.json`、`.csv`，资料会以 Markdown 写入 `知识库/资料/`。
 - 长期记忆会自动生成 `知识库/记忆/记忆-N.md`。
 - 支持 Obsidian 的 `[[双向链接]]` 语法；网页图谱会显示资料节点、记忆节点、分类节点和连接。
@@ -222,6 +265,10 @@ python app.py
 ```
 
 然后打开 <http://127.0.0.1:8001>。
+
+第一次使用先提取密钥。以后微信有新消息时，点击「同步最新聊天」会重新读取数据库和 WAL 增量；「导出前自动同步」默认开启。微信更换数据库密钥后，工具会提示重新提取，不会继续把旧副本当作最新记录。
+
+单聊和群聊都可导出。「导出全部聊天记录」会生成 ZIP，按 `单聊/`、`群聊/` 分目录保存每个会话，并附带 `索引.json`。图片、语音、视频等媒体本体暂不导出，但会保留可读类型占位。
 
 ## 辅助工具（tools/）
 
