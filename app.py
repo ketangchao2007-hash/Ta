@@ -1849,7 +1849,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/database":
             self._send_json(get_database().stats())
         elif path == "/api/deskbox/state":
-            self._send_json(deskbox_state(load_settings()))
+            self._send_json({"ok": True, **deskbox_state(load_settings())})
         elif path == "/api/personal-inbox":
             query = urllib.parse.parse_qs(self.path.partition("?")[2])
             status = (query.get("status") or ["pending"])[0]

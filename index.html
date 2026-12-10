@@ -4152,7 +4152,11 @@
           const text = document.createElement("p");
           text.textContent = memory.content;
           const meta = document.createElement("small");
-          const sourceLabel = memory.source === "ai_review" ? "AI 提取并经确认" : "手动添加";
+          const sourceLabel = memory.source === "ai_review"
+            ? "AI 提取并经确认"
+            : String(memory.source || "").startsWith("inbox:")
+              ? "个人信息收件箱确认"
+              : "手动添加";
           meta.textContent =
             `${memory.category} · 重要度 ${memory.importance} · 可信度 ${Math.round(Number(memory.confidence || 1) * 100)}% · ${sourceLabel}`;
           content.append(text, meta);
