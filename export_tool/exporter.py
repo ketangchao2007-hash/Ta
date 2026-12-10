@@ -3,6 +3,8 @@ import json
 import re
 import sqlite3
 import sys
+import threading
+import zipfile
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +22,8 @@ DATA_DIR = BASE_DIR / "data"
 KEYS_FILE = DATA_DIR / "all_keys.json"
 DECRYPTED_DIR = DATA_DIR / "decrypted"
 EXPORT_DIR = DATA_DIR / "exports"
+SYNC_FILE = DATA_DIR / "sync_state.json"
+DATA_LOCK = threading.RLock()
 
 
 def ensure_dirs():
@@ -29,6 +33,39 @@ def ensure_dirs():
 
 def detect_db_dir():
     return wt.auto_detect_db_dir()
+
+
+def _inspect_key_coverage(db_dir):
+    """Compare saved salts with the current encrypted database headers."""
+    root = Path(db_dir)
+    database_paths = list(root.rglob("*.db"))
+    try:
+        keys = json.loads(KEYS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        keys = {}
+    missing = []
+    mismatched = []
+    for path in database_paths:
+        rel = path.relative_to(root).as_posix()
+        info = wt._get_key_info(keys, rel)
+        if not info or not info.get("salt"):
+            missing.append(rel)
+            continue
+        try:
+            with path.open("rb") as handle:
+                current_salt = handle.read(16).hex()
+        except OSError:
+            continue
+        if current_salt != info["salt"]:
+            mismatched.append(rel)
+    return {
+        "database_count": len(database_paths),
+        "missing_key_count": len(missing),
+        "salt_mismatch_count": len(mismatched),
+        "missing_key_databases": missing,
+        "salt_mismatch_databases": mismatched,
+        "needs_refresh": bool(missing or mismatched),
+    }
 
 
 def collect_db_dir_state():
@@ -44,11 +81,51 @@ def collect_db_dir_state():
             )
         except Exception:
             key_count = 0
+    sync_state = {}
+    if SYNC_FILE.exists():
+        try:
+            sync_state = json.loads(SYNC_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            sync_state = {}
+    source_mtime = 0.0
+    if db_dir:
+        root = Path(db_dir)
+        for pattern in ("*.db", "*-wal"):
+            for path in root.rglob(pattern):
+                try:
+                    source_mtime = max(source_mtime, path.stat().st_mtime)
+                except OSError:
+                    continue
+    key_coverage = _inspect_key_coverage(db_dir) if db_dir and keys_exist else {}
+    decrypted_mtime = 0.0
+    if DECRYPTED_DIR.exists():
+        for path in DECRYPTED_DIR.rglob("*"):
+            if path.is_file():
+                try:
+                    decrypted_mtime = max(decrypted_mtime, path.stat().st_mtime)
+                except OSError:
+                    continue
     return {
         "db_dir": db_dir,
         "keys_exist": keys_exist,
         "key_count": key_count,
         "decrypted_exist": decrypted_exist,
+        "last_sync": sync_state.get("synced_at"),
+        "source_mtime": source_mtime,
+        "decrypted_mtime": decrypted_mtime,
+        "keys_match_source": bool(
+            keys_exist and not key_coverage.get("needs_refresh", True)
+        ),
+        "missing_key_count": key_coverage.get("missing_key_count", 0),
+        "salt_mismatch_count": key_coverage.get("salt_mismatch_count", 0),
+        "needs_sync": bool(
+            db_dir
+            and (
+                not sync_state.get("synced_at")
+                or source_mtime > float(sync_state.get("source_mtime") or 0)
+                or key_coverage.get("needs_refresh")
+            )
+        ),
     }
 
 
@@ -83,6 +160,63 @@ def decrypt_databases(db_dir=None, force=False):
             "total_bytes": 0,
         }
     return {"db_dir": db_dir, "decrypted_dir": str(DECRYPTED_DIR), "result": result}
+
+
+def sync_latest(db_dir=None):
+    """Re-decrypt the current WeChat databases, including new WAL frames."""
+    ensure_dirs()
+    db_dir = db_dir or detect_db_dir()
+    if not db_dir:
+        raise RuntimeError("没有自动检测到微信数据目录，请确认微信已登录并运行。")
+    key_coverage = _inspect_key_coverage(db_dir)
+    key_result = {
+        "reused": bool(KEYS_FILE.exists()),
+        "refresh_attempted": False,
+        "refreshed": False,
+        "stale_before_sync": key_coverage["needs_refresh"],
+        "missing_key_count": key_coverage["missing_key_count"],
+        "salt_mismatch_count": key_coverage["salt_mismatch_count"],
+    }
+    if not KEYS_FILE.exists() or key_coverage["needs_refresh"]:
+        key_result["refresh_attempted"] = True
+        try:
+            extracted = extract_keys(db_dir)
+            key_result.update(extracted)
+            key_result["refreshed"] = True
+        except Exception as exc:
+            key_result["refresh_error"] = str(exc)
+            if not KEYS_FILE.exists():
+                raise
+    decrypt = decrypt_databases(db_dir=db_dir, force=True)
+    chats = list_chats()
+    source_mtime = 0.0
+    root = Path(db_dir)
+    for pattern in ("*.db", "*-wal"):
+        for path in root.rglob(pattern):
+            try:
+                source_mtime = max(source_mtime, path.stat().st_mtime)
+            except OSError:
+                continue
+    total_messages = sum(int(chat.get("count") or 0) for chat in chats)
+    latest_message_time = max(
+        (str(chat.get("last_time")) for chat in chats if chat.get("last_time")),
+        default="",
+    )
+    sync_state = {
+        "synced_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "source_mtime": source_mtime,
+        "db_dir": db_dir,
+        "decrypt": decrypt["result"],
+        "chat_count": len(chats),
+        "total_messages": total_messages,
+        "latest_message_time": latest_message_time,
+        "key_result": key_result,
+    }
+    SYNC_FILE.write_text(
+        json.dumps(sync_state, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return {"sync": sync_state, "chats": chats}
 
 
 def _read_contacts(contact_db):
@@ -240,16 +374,42 @@ def _safe_filename(name):
     return name.strip("._ ") or "chat"
 
 
-def export_chat(username):
+MESSAGE_TYPES = {
+    1: ("text", "文本", ""),
+    3: ("image", "图片", "[图片]"),
+    34: ("voice", "语音", "[语音]"),
+    42: ("card", "名片", "[名片]"),
+    43: ("video", "视频", "[视频]"),
+    47: ("emoji", "表情", "[表情]"),
+    48: ("location", "位置", "[位置]"),
+    49: ("app", "应用消息", "[链接/文件/应用消息]"),
+    50: ("call", "音视频通话", "[音视频通话]"),
+    10000: ("system", "系统消息", "[系统消息]"),
+    10002: ("system", "系统消息", "[系统消息]"),
+}
+
+
+def _message_type_info(local_type):
+    base_type = local_type & 0xFFFF
+    return base_type, MESSAGE_TYPES.get(
+        base_type,
+        ("other", "其他消息", f"[其他消息:{base_type}]"),
+    )
+
+
+def _build_chat_export(username, contacts=None):
     if not (DECRYPTED_DIR / "message").exists():
         raise RuntimeError("还没有解密消息数据库，请先点击“解密数据库”。")
 
-    contacts = _read_contacts(DECRYPTED_DIR / "contact" / "contact.db")
+    contacts = contacts if contacts is not None else _read_contacts(
+        DECRYPTED_DIR / "contact" / "contact.db"
+    )
     contact = contacts.get(username, {"username": username})
     is_chatroom = username.endswith("@chatroom") or str(contact.get("local_type")) == "2"
-    persona_name = _display_name(contact) if not is_chatroom else _display_name(contact)
+    persona_name = _display_name(contact)
     table = "Msg_" + hashlib.md5(username.encode("utf-8")).hexdigest()
     messages = []
+    type_counts = defaultdict(int)
 
     for db_path in sorted((DECRYPTED_DIR / "message").glob("message_[0-9].db")):
         conn = sqlite3.connect(db_path)
@@ -271,40 +431,56 @@ def export_chat(username):
                 local_type = int(row["local_type"] or 0)
             except (TypeError, ValueError):
                 local_type = 0
-            if (local_type & 0xFFFF) != 1:
-                continue
 
-            raw = row["message_content"] if "message_content" in columns else None
-            if raw is None and "compress_content" in columns:
-                raw = row["compress_content"]
-            content = _decode_text(_decompress(raw)).strip()
-            if not content:
-                continue
+            base_type, (message_type, type_label, placeholder) = _message_type_info(
+                local_type
+            )
+            if base_type == 1:
+                raw = row["message_content"] if "message_content" in columns else None
+                if raw is None and "compress_content" in columns:
+                    raw = row["compress_content"]
+                content = _decode_text(_decompress(raw)).strip()
+                if not content:
+                    continue
+            else:
+                content = placeholder
 
             sender_id = row["real_sender_id"] if "real_sender_id" in columns else None
             sender_username = rowid_to_name.get(sender_id, "")
             is_self = sender_id == self_rowid
 
-            if is_chatroom:
-                sender = sender_username
-                prefix_match = re.match(r"^([^\s:]+):\n", content)
-                if prefix_match and prefix_match.group(1).startswith("wxid_"):
-                    sender_username = prefix_match.group(1)
-                    content = content[prefix_match.end():]
-                if not sender:
-                    sender = sender_username or "群成员"
+            prefix_match = re.match(r"^([^\s:]+):\n", content) if base_type == 1 else None
+            if (
+                is_chatroom
+                and prefix_match
+                and prefix_match.group(1).startswith("wxid_")
+            ):
+                sender_username = prefix_match.group(1)
+                content = content[prefix_match.end():]
+
+            if message_type == "system":
+                sender = "系统"
+                is_self = False
+            elif is_self:
+                sender = "我"
+            elif is_chatroom:
+                member = contacts.get(sender_username)
+                sender = _display_name(member) if member else (sender_username or "群成员")
             else:
-                sender = "我" if is_self else (persona_name or "对方")
+                sender = persona_name or "对方"
 
             messages.append(
                 {
                     "sender": sender,
                     "sender_username": sender_username or "",
                     "is_self": is_self,
+                    "type": message_type,
+                    "type_label": type_label,
                     "content": content,
                     "timestamp": _fmt_time(row["create_time"]),
                 }
             )
+            type_counts[message_type] += 1
         conn.close()
 
     messages.sort(key=lambda m: (m["timestamp"], m["sender"]))
@@ -316,10 +492,17 @@ def export_chat(username):
             "my_name": "我",
             "persona_name": persona_name if not is_chatroom else "",
             "message_count": len(messages),
+            "message_type_counts": dict(type_counts),
+            "last_message_time": messages[-1]["timestamp"] if messages else "",
+            "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         },
         "messages": messages,
     }
+    return result, contact, is_chatroom
 
+
+def export_chat(username):
+    result, contact, is_chatroom = _build_chat_export(username)
     output_path = EXPORT_DIR / f"{_safe_filename(username)}.json"
     output_path.write_text(
         json.dumps(result, ensure_ascii=False, indent=2),
@@ -330,7 +513,122 @@ def export_chat(username):
         "username": username,
         "display_name": _display_name(contact),
         "is_chatroom": is_chatroom,
-        "message_count": len(messages),
+        "message_count": result["meta"]["message_count"],
+        "last_time": result["meta"]["last_message_time"],
+        "file_name": output_path.name,
+    }
+
+
+def export_all_chats():
+    """Export every conversation into one ZIP, one JSON per chat."""
+    if not (DECRYPTED_DIR / "message").exists():
+        raise RuntimeError("还没有解密消息数据库，请先点击“解密数据库”。")
+
+    ensure_dirs()
+    chats = list_chats(limit=1_000_000)
+    contacts = _read_contacts(DECRYPTED_DIR / "contact" / "contact.db")
+    exported_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    filename_time = datetime.now().strftime("%Y%m%d_%H%M%S")
+    final_path = EXPORT_DIR / f"Ta_全部聊天记录_{filename_time}.zip"
+    temp_path = final_path.with_suffix(".zip.part")
+    index_entries = []
+    failures = []
+    total_messages = 0
+    chatroom_count = 0
+    single_count = 0
+    latest_time = ""
+    type_totals = defaultdict(int)
+
+    if temp_path.exists():
+        temp_path.unlink()
+
+    try:
+        with zipfile.ZipFile(
+            temp_path,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=6,
+            allowZip64=True,
+        ) as archive:
+            for summary in chats:
+                username = summary["username"]
+                try:
+                    result, contact, is_chatroom = _build_chat_export(
+                        username, contacts=contacts
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    failures.append({"username": username, "error": str(exc)})
+                    continue
+
+                display_name = _display_name(contact) or username
+                folder = "群聊" if is_chatroom else "单聊"
+                archive_name = (
+                    f"{folder}/{_safe_filename(display_name)}__"
+                    f"{_safe_filename(username)}.json"
+                )
+                archive.writestr(
+                    archive_name,
+                    json.dumps(result, ensure_ascii=False, indent=2),
+                )
+
+                count = int(result["meta"]["message_count"])
+                last_time = str(result["meta"]["last_message_time"] or "")
+                total_messages += count
+                for message_type, type_count in result["meta"][
+                    "message_type_counts"
+                ].items():
+                    type_totals[message_type] += int(type_count)
+                chatroom_count += int(is_chatroom)
+                single_count += int(not is_chatroom)
+                if last_time > latest_time:
+                    latest_time = last_time
+                index_entries.append(
+                    {
+                        "file": archive_name,
+                        "username": username,
+                        "display_name": display_name,
+                        "is_chatroom": is_chatroom,
+                        "message_count": count,
+                        "last_message_time": last_time,
+                    }
+                )
+
+            index = {
+                "meta": {
+                    "format_version": 1,
+                    "exported_at": exported_at,
+                    "chat_count": len(index_entries),
+                    "chatroom_count": chatroom_count,
+                    "single_chat_count": single_count,
+                    "message_count": total_messages,
+                    "message_type_counts": dict(type_totals),
+                    "latest_message_time": latest_time,
+                    "failed_chat_count": len(failures),
+                    "text_messages_only": False,
+                },
+                "failures": failures,
+                "chats": index_entries,
+            }
+            archive.writestr(
+                "索引.json",
+                json.dumps(index, ensure_ascii=False, indent=2),
+            )
+        temp_path.replace(final_path)
+    except Exception:
+        if temp_path.exists():
+            temp_path.unlink()
+        raise
+
+    return {
+        "path": str(final_path),
+        "file_name": final_path.name,
+        "chat_count": len(index_entries),
+        "chatroom_count": chatroom_count,
+        "single_chat_count": single_count,
+        "message_count": total_messages,
+        "latest_message_time": latest_time,
+        "failed_chat_count": len(failures),
+        "size_bytes": final_path.stat().st_size,
     }
 
 
@@ -346,6 +644,8 @@ if __name__ == "__main__":
         print(json.dumps(list_chats(), ensure_ascii=False, indent=2))
     elif command == "export" and len(sys.argv) > 2:
         print(json.dumps(export_chat(sys.argv[2]), ensure_ascii=False, indent=2))
+    elif command == "export-all":
+        print(json.dumps(export_all_chats(), ensure_ascii=False, indent=2))
     else:
         print("unknown command")
         raise SystemExit(2)

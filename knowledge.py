@@ -17,7 +17,9 @@ class KnowledgeBase:
         self.vault_dir.mkdir(parents=True, exist_ok=True)
         self.materials_dir.mkdir(parents=True, exist_ok=True)
         self.memories_dir.mkdir(parents=True, exist_ok=True)
+        self._indexed_signatures = {}
         self._write_welcome_note()
+        self._prune_missing_notes()
         self.sync_existing_memories()
         self.refresh_index()
 
@@ -39,6 +41,14 @@ class KnowledgeBase:
             if stripped.startswith("# "):
                 return stripped[2:].strip()[:120] or Path(name).stem
         return Path(name).stem[:120] or "未命名资料"
+
+    @staticmethod
+    def strip_frontmatter(markdown):
+        text = str(markdown or "")
+        if not text.startswith("---\n"):
+            return text
+        end = text.find("\n---\n", 4)
+        return text[end + 5 :] if end >= 0 else text
 
     def _write_welcome_note(self):
         path = self.vault_dir / "首页.md"
@@ -106,6 +116,17 @@ class KnowledgeBase:
         slug = f"memory-{memory_id}"
         title = f"记忆 {memory_id}"
         path = self.memories_dir / f"{slug}.md"
+        if path.exists():
+            try:
+                memory_updated = datetime.fromisoformat(
+                    str(memory["updated_at"]).replace("Z", "+00:00")
+                ).timestamp()
+            except (TypeError, ValueError):
+                memory_updated = 0
+            # An externally edited Obsidian memory note wins until Ta updates
+            # the corresponding database record.
+            if path.stat().st_mtime > memory_updated + 1:
+                return
         content = (
             f"# {title}\n\n"
             f"{memory['content']}\n\n"
@@ -135,6 +156,19 @@ class KnowledgeBase:
         for memory in self.database.list_memories(500):
             self.sync_memory(memory)
 
+    def _prune_missing_notes(self):
+        """Drop DB records that no longer belong to the active vault."""
+        root = self.vault_dir.resolve()
+        for note in self.database.list_notes(2000):
+            path = Path(note["path"])
+            try:
+                resolved = path.resolve()
+            except OSError:
+                self.database.delete_note(note["slug"])
+                continue
+            if not resolved.is_file() or root not in resolved.parents:
+                self.database.delete_note(note["slug"])
+
     def delete_memory_note(self, memory_id):
         slug = f"memory-{int(memory_id)}"
         self.database.delete_note(slug)
@@ -157,7 +191,21 @@ class KnowledgeBase:
         return True
 
     def refresh_index(self):
+        indexed = 0
+        active_paths = set()
         for path in self.vault_dir.rglob("*.md"):
+            relative = path.relative_to(self.vault_dir)
+            if any(part.startswith(".") for part in relative.parts[:-1]):
+                continue
+            resolved = path.resolve()
+            try:
+                signature = (path.stat().st_mtime_ns, path.stat().st_size)
+            except OSError:
+                continue
+            resolved_key = str(resolved)
+            active_paths.add(resolved_key)
+            if self._indexed_signatures.get(resolved_key) == signature:
+                continue
             try:
                 markdown = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
@@ -173,7 +221,19 @@ class KnowledgeBase:
                 tags="Obsidian",
                 source=source,
             )
+            self._indexed_signatures[resolved_key] = signature
+            indexed += 1
+            if indexed >= 5000:
+                break
+        for note in self.database.list_notes(2000):
+            try:
+                note_path = str(Path(note["path"]).resolve())
+            except OSError:
+                note_path = ""
+            if note_path not in active_paths:
+                self.database.delete_note(note["slug"])
         self.rebuild_links()
+        return indexed
 
     def rebuild_links(self):
         notes = self.database.list_notes(2000)

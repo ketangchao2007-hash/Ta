@@ -2060,7 +2060,8 @@
     }
     .knowledge-header-actions button,
     .knowledge-toolbar button,
-    .knowledge-toolbar label {
+    .knowledge-toolbar label,
+    .knowledge-vault-controls button {
       width: auto;
       padding: 8px 11px;
       border: 1px solid rgba(190, 183, 255, 0.14);
@@ -2071,6 +2072,74 @@
       font-size: 10px;
       font-weight: 600;
       cursor: pointer;
+    }
+    .knowledge-vault-bar {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 11px 20px;
+      border-bottom: 1px solid rgba(195, 188, 255, 0.08);
+      background:
+        radial-gradient(circle at 8% 20%, rgba(115, 97, 223, 0.12), transparent 38%),
+        rgba(255, 255, 255, 0.018);
+    }
+    .knowledge-vault-copy {
+      min-width: 210px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .knowledge-vault-copy span {
+      color: rgba(154, 196, 234, 0.5);
+      font-size: 8px;
+      letter-spacing: 0.2em;
+    }
+    .knowledge-vault-copy strong {
+      color: rgba(239, 242, 255, 0.88);
+      font-size: 11px;
+      font-weight: 650;
+    }
+    .knowledge-vault-copy small {
+      color: rgba(180, 193, 226, 0.52);
+      font-size: 9px;
+      line-height: 1.45;
+    }
+    .knowledge-vault-controls {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .knowledge-vault-controls input[type="text"] {
+      width: min(390px, 42vw);
+      min-width: 220px;
+      padding: 8px 10px;
+      border: 1px solid rgba(185, 178, 244, 0.14);
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.045);
+      color: rgba(237, 241, 255, 0.82);
+      font-size: 10px;
+    }
+    .knowledge-vault-migrate {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: rgba(181, 193, 226, 0.58);
+      font-size: 9px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .knowledge-vault-migrate input {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      accent-color: #7dc9bd;
     }
     .knowledge-close {
       width: 36px !important;
@@ -2395,6 +2464,16 @@
       }
       .knowledge-header { padding: 16px 16px 10px; }
       .knowledge-header h2 { font-size: 20px; }
+      .knowledge-vault-bar {
+        align-items: stretch;
+        flex-direction: column;
+        padding: 10px 14px;
+      }
+      .knowledge-vault-controls { justify-content: stretch; }
+      .knowledge-vault-controls input[type="text"] {
+        width: 100%;
+        min-width: 0;
+      }
       .knowledge-toolbar { padding: 8px 14px; }
       .knowledge-body {
         grid-template-columns: 1fr;
@@ -3014,11 +3093,27 @@
           <button id="knowledgeCloseBtn" class="knowledge-close" type="button" aria-label="关闭知识图谱">×</button>
         </div>
       </header>
+      <div class="knowledge-vault-bar">
+        <div class="knowledge-vault-copy">
+          <span>OBSIDIAN DIRECT VAULT</span>
+          <strong id="obsidianVaultTitle">当前使用 Ta 内置知识库</strong>
+          <small id="obsidianVaultHint">接入已有 Vault 后，资料和长期记忆会直接写成 Markdown。</small>
+        </div>
+        <div class="knowledge-vault-controls">
+          <input id="obsidianVaultPath" type="text" list="obsidianVaultOptions" autocomplete="off" placeholder="粘贴 Obsidian Vault 文件夹路径">
+          <datalist id="obsidianVaultOptions"></datalist>
+          <label class="knowledge-vault-migrate"><input id="obsidianMigrate" type="checkbox" checked>复制现有资料</label>
+          <button id="obsidianDiscoverBtn" type="button">发现 Vault</button>
+          <button id="obsidianConnectBtn" type="button">直接接入</button>
+          <button id="obsidianOpenBtn" type="button" hidden>在 Obsidian 打开</button>
+          <button id="obsidianDisconnectBtn" type="button" hidden>断开</button>
+        </div>
+      </div>
       <div class="knowledge-toolbar">
         <label for="knowledgeFiles">上传资料</label>
         <input id="knowledgeFiles" type="file" accept=".md,.txt,.json,.csv" multiple hidden>
         <button id="knowledgeExportBtn" type="button">导出 Obsidian 知识库</button>
-        <button id="knowledgeRefreshBtn" type="button">刷新图谱</button>
+        <button id="knowledgeRefreshBtn" type="button">同步 Vault 与图谱</button>
         <button id="knowledgeMotionBtn" type="button">暂停动态</button>
         <button id="knowledgeRelayoutBtn" type="button">重新排布</button>
         <span class="knowledge-stats" id="knowledgeStats">0 篇笔记 · 0 条记忆</span>
@@ -5191,6 +5286,131 @@
       }
     }
 
+    function updateObsidianVaultUI(stats = {}) {
+      const vaults = Array.isArray(stats.obsidian_vaults) ? stats.obsidian_vaults : [];
+      const options = $("obsidianVaultOptions");
+      options.replaceChildren();
+      vaults.forEach((vault) => {
+        const option = document.createElement("option");
+        option.value = vault.path || "";
+        option.label = vault.name || vault.path || "Obsidian Vault";
+        options.appendChild(option);
+      });
+
+      const connected = Boolean(stats.obsidian_connected);
+      const configured = String(stats.obsidian_configured_dir || "");
+      const vaultName = String(stats.obsidian_vault_name || "");
+      if (connected) {
+        $("obsidianVaultPath").value = configured;
+        $("obsidianVaultTitle").textContent = `已接入 Obsidian：${vaultName || "Vault"}`;
+        $("obsidianVaultHint").textContent = "资料和长期记忆直接写入 Vault；Vault 里的修改会在同步时重新索引。";
+      } else if (configured) {
+        $("obsidianVaultPath").value = configured;
+        $("obsidianVaultTitle").textContent = "配置的 Vault 当前不可用";
+        $("obsidianVaultHint").textContent = "请确认文件夹仍然存在，并包含 .obsidian 配置夹。";
+      } else {
+        $("obsidianVaultTitle").textContent = "当前使用 Ta 内置知识库";
+        $("obsidianVaultHint").textContent = "接入已有 Vault 后，资料和长期记忆会直接写成 Markdown。";
+        if (!$("obsidianVaultPath").value && vaults[0]?.path) {
+          $("obsidianVaultPath").value = vaults[0].path;
+        }
+      }
+      $("obsidianConnectBtn").textContent = connected ? "切换 Vault" : "直接接入";
+      $("obsidianOpenBtn").hidden = !connected;
+      $("obsidianDisconnectBtn").hidden = !connected;
+      $("obsidianMigrate").closest("label").hidden = connected;
+    }
+
+    async function discoverObsidianVaults() {
+      $("knowledgeStatus").textContent = "正在读取本机 Obsidian Vault 列表…";
+      try {
+        const response = await fetchJsonWithRetry("/api/obsidian/vaults");
+        const data = await response.json();
+        if (!response.ok || data.ok === false) {
+          throw new Error(data.error || "读取 Vault 列表失败");
+        }
+        updateObsidianVaultUI({
+          obsidian_connected: data.connected,
+          obsidian_configured_dir: data.current,
+          obsidian_vaults: data.vaults || [],
+        });
+        const vaults = data.vaults || [];
+        if (!data.connected && vaults[0]?.path) {
+          $("obsidianVaultPath").value = vaults[0].path;
+        }
+        $("knowledgeStatus").textContent = vaults.length
+          ? `发现 ${vaults.length} 个 Obsidian Vault，请选择后点击“直接接入”`
+          : "没有自动发现 Vault，请先在 Obsidian 中打开目标文件夹";
+      } catch (err) {
+        $("knowledgeStatus").textContent = `发现 Vault 失败：${err.message}`;
+      }
+    }
+
+    async function connectObsidianVault() {
+      const path = $("obsidianVaultPath").value.trim();
+      if (!path) {
+        $("knowledgeStatus").textContent = "请先粘贴或选择一个 Obsidian Vault 路径";
+        return;
+      }
+      $("obsidianConnectBtn").disabled = true;
+      $("knowledgeStatus").textContent = "正在接入 Obsidian 并索引笔记…";
+      try {
+        const response = await fetch("/api/obsidian/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path, migrate: $("obsidianMigrate").checked }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "接入失败");
+        $("knowledgeStatus").textContent = `已接入 Obsidian，复制了 ${data.migrated || 0} 份现有资料`;
+        await Promise.all([loadKnowledgeData(), loadDatabase()]);
+      } catch (err) {
+        $("knowledgeStatus").textContent = `接入失败：${err.message}`;
+      } finally {
+        $("obsidianConnectBtn").disabled = false;
+      }
+    }
+
+    async function disconnectObsidianVault() {
+      if (!confirm("断开 Obsidian 后，Ta 会切回内置知识库。不会删除外部 Vault 中的文件。")) {
+        return;
+      }
+      $("obsidianDisconnectBtn").disabled = true;
+      try {
+        const response = await fetch("/api/obsidian/disconnect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "断开失败");
+        $("knowledgeStatus").textContent = "已切回 Ta 内置知识库，外部 Vault 文件保持不变";
+        await Promise.all([loadKnowledgeData(), loadDatabase()]);
+      } catch (err) {
+        $("knowledgeStatus").textContent = `断开失败：${err.message}`;
+      } finally {
+        $("obsidianDisconnectBtn").disabled = false;
+      }
+    }
+
+    async function openObsidianVault() {
+      $("obsidianOpenBtn").disabled = true;
+      try {
+        const response = await fetch("/api/obsidian/open", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "打开失败");
+        $("knowledgeStatus").textContent = data.message || "已请求打开 Obsidian";
+      } catch (err) {
+        $("knowledgeStatus").textContent = `打开 Obsidian 失败：${err.message}`;
+      } finally {
+        $("obsidianOpenBtn").disabled = false;
+      }
+    }
+
     async function loadKnowledgeData() {
       $("knowledgeStatus").textContent = "正在读取本地知识库…";
       try {
@@ -5199,7 +5419,10 @@
         knowledgeData = data.graph || { nodes: [], links: [] };
         renderKnowledgeNotes(data.notes || []);
         $("knowledgeStats").textContent = `${data.stats?.note_count || 0} 篇笔记 · ${data.stats?.memory_count || 0} 条记忆`;
-        $("knowledgeStatus").textContent = `Obsidian 仓库：${data.stats?.vault_dir || "知识库"}`;
+        updateObsidianVaultUI(data.stats || {});
+        $("knowledgeStatus").textContent = data.stats?.obsidian_connected
+          ? `Obsidian 已接入：${data.stats?.vault_dir || "Vault"}`
+          : `Obsidian 仓库：${data.stats?.vault_dir || "知识库"}`;
         knowledgeGraphNeedsLayout = true;
         knowledgeGraphHeat = 1;
         startKnowledgeGraphAnimation();
@@ -6316,6 +6539,10 @@
     $("knowledgeOpenBtn").addEventListener("click", openKnowledgeGraph);
     $("knowledgeCloseBtn").addEventListener("click", closeKnowledgeGraph);
     $("knowledgeRefreshBtn").addEventListener("click", loadKnowledgeData);
+    $("obsidianDiscoverBtn").addEventListener("click", discoverObsidianVaults);
+    $("obsidianConnectBtn").addEventListener("click", connectObsidianVault);
+    $("obsidianDisconnectBtn").addEventListener("click", disconnectObsidianVault);
+    $("obsidianOpenBtn").addEventListener("click", openObsidianVault);
     $("knowledgeMotionBtn").addEventListener("click", toggleKnowledgeMotion);
     $("knowledgeRelayoutBtn").addEventListener("click", resetKnowledgeLayout);
     $("knowledgeMotionBtn").textContent = knowledgeGraphRunning ? "暂停动态" : "继续动态";

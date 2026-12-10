@@ -870,6 +870,44 @@ def _decrypt_database(db_path: str, out_path: str, enc_key: bytes) -> bool:
     return True
 
 
+def _patch_wal(wal_path: str, out_path: str, enc_key: bytes) -> int:
+    """Apply the current SQLCipher WAL generation to a decrypted database copy."""
+    if not os.path.exists(wal_path):
+        return 0
+    with open(wal_path, "rb") as handle:
+        wal = handle.read()
+    if len(wal) <= 32:
+        return 0
+
+    salt1 = struct.unpack_from(">I", wal, 16)[0]
+    salt2 = struct.unpack_from(">I", wal, 20)[0]
+    frame_size = 24 + PAGE_SZ
+    patched = 0
+    with open(out_path, "r+b") as output:
+        for offset in range(32, len(wal) - frame_size + 1, frame_size):
+            frame = wal[offset:offset + frame_size]
+            page_no = struct.unpack_from(">I", frame, 0)[0]
+            if page_no == 0 or page_no > 1_000_000:
+                continue
+            if (
+                struct.unpack_from(">I", frame, 8)[0] != salt1
+                or struct.unpack_from(">I", frame, 12)[0] != salt2
+            ):
+                continue
+            output.seek((page_no - 1) * PAGE_SZ)
+            output.write(_decrypt_page(enc_key, frame[24:], page_no))
+            patched += 1
+    return patched
+
+
+def _remove_sidecars(path: str) -> None:
+    for suffix in ("-wal", "-shm"):
+        try:
+            os.remove(path + suffix)
+        except FileNotFoundError:
+            pass
+
+
 def decrypt_all(db_dir: str, out_dir: str, keys_file: str) -> dict:
     _print("=" * 60)
     _print("  WeChat 数据库解密器 (Windows)")
@@ -897,34 +935,103 @@ def decrypt_all(db_dir: str, out_dir: str, keys_file: str) -> dict:
 
     success = failed = 0
     total_bytes = 0
+    wal_frames_patched = 0
+    failures = []
     for rel, path, sz in db_files:
         key_info = _get_key_info(keys, rel)
         if not key_info:
             _print(f"SKIP: {rel} (无密钥)")
             failed += 1
+            failures.append({"file": rel.replace(os.sep, "/"), "reason": "missing_key"})
             continue
         enc_key = bytes.fromhex(key_info["enc_key"])
         out_path = os.path.join(out_dir, rel)
+        temp_path = out_path + ".tmp"
         _print(f"解密: {rel} ({sz / 1024 / 1024:.1f}MB) ...", end=" ")
-        if _decrypt_database(path, out_path, enc_key):
+        _remove_sidecars(temp_path)
+        try:
+            os.remove(temp_path)
+        except FileNotFoundError:
+            pass
+        if _decrypt_database(path, temp_path, enc_key):
+            conn = None
             try:
+                wal_frames = _patch_wal(path + "-wal", temp_path, enc_key)
                 import sqlite3
-                conn = sqlite3.connect(out_path)
+                conn = sqlite3.connect(temp_path)
                 tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                integrity = conn.execute("PRAGMA quick_check").fetchone()
+                if not integrity or integrity[0] != "ok":
+                    raise RuntimeError(f"quick_check 失败: {integrity}")
                 conn.close()
+                _remove_sidecars(temp_path)
+                _remove_sidecars(out_path)
+                os.replace(temp_path, out_path)
                 _print(f"  OK! 表: {', '.join(t[0] for t in tables[:5])}")
                 success += 1
                 total_bytes += sz
+                wal_frames_patched += wal_frames
             except Exception as e:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                _remove_sidecars(temp_path)
+                try:
+                    os.remove(temp_path)
+                except FileNotFoundError:
+                    pass
                 _print(f"  [WARN] SQLite 验证失败: {e}")
                 failed += 1
+                failures.append(
+                    {
+                        "file": rel.replace(os.sep, "/"),
+                        "reason": "sqlite_verify_failed",
+                    }
+                )
         else:
+            _remove_sidecars(temp_path)
             failed += 1
+            failures.append(
+                {
+                    "file": rel.replace(os.sep, "/"),
+                    "reason": "decrypt_verify_failed",
+                }
+            )
+
+    removed_stale = 0
+    if success:
+        source_paths = {
+            os.path.normcase(os.path.normpath(rel))
+            for rel, _path, _size in db_files
+        }
+        for root, _dirs, files in os.walk(out_dir):
+            for fname in files:
+                if not fname.endswith(".db"):
+                    continue
+                copied_path = os.path.join(root, fname)
+                copied_rel = os.path.relpath(copied_path, out_dir)
+                if os.path.normcase(os.path.normpath(copied_rel)) in source_paths:
+                    continue
+                try:
+                    os.remove(copied_path)
+                    removed_stale += 1
+                except OSError:
+                    pass
 
     _print(f"\n{'=' * 60}")
     _print(f"结果: {success} 成功, {failed} 失败, 共 {len(db_files)} 个")
     _print(f"解密数据量: {total_bytes / 1024 / 1024 / 1024:.1f}GB")
-    return {"success": success, "failed": failed, "total": len(db_files), "total_bytes": total_bytes}
+    return {
+        "success": success,
+        "failed": failed,
+        "total": len(db_files),
+        "total_bytes": total_bytes,
+        "wal_frames_patched": wal_frames_patched,
+        "removed_stale": removed_stale,
+        "failures": failures,
+    }
 
 
 # ============================================================

@@ -25,6 +25,22 @@
     .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
     h1 { font-size: 26px; margin: 0 0 8px; }
     .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 20px; line-height: 1.6; }
+    .sync-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 18px;
+      padding: 15px 17px;
+      border: 1px solid rgba(47, 125, 93, 0.2);
+      border-radius: 14px;
+      background:
+        radial-gradient(circle at 12% 8%, rgba(71, 172, 135, 0.12), transparent 42%),
+        #f7fbf9;
+    }
+    .sync-banner strong { display: block; font-size: 14px; margin-bottom: 4px; }
+    .sync-banner span { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .sync-banner button { flex: 0 0 auto; min-width: 128px; }
     .steps {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -41,6 +57,7 @@
     .muted { color: var(--muted); font-size: 13px; }
     .status { min-height: 20px; font-size: 13px; margin-top: 10px; color: var(--muted); }
     .status.ok { color: #1f7a4d; }
+    .status.warn { color: #9a6700; }
     .status.err { color: var(--danger); }
     button {
       border: 0;
@@ -63,6 +80,7 @@
       gap: 10px;
       margin-bottom: 12px;
       align-items: center;
+      flex-wrap: wrap;
     }
     input {
       flex: 1;
@@ -75,6 +93,43 @@
       outline: none;
     }
     input:focus { border-color: var(--accent); }
+    .checkline {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .checkline input { flex: 0 0 auto; width: 16px; height: 16px; accent-color: var(--accent); }
+    .sync-detail { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .bulk-export {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-top: 4px;
+      padding: 13px 14px;
+      border: 1px solid rgba(63, 103, 197, 0.2);
+      border-radius: 12px;
+      background:
+        radial-gradient(circle at 10% 0%, rgba(96, 132, 220, 0.1), transparent 48%),
+        #f8faff;
+    }
+    .bulk-export strong { display: block; font-size: 13px; margin-bottom: 3px; }
+    .bulk-export span { color: var(--muted); font-size: 12px; }
+    .download-link {
+      display: inline-flex;
+      margin-top: 8px;
+      padding: 8px 11px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -103,6 +158,10 @@
     .empty { padding: 32px; text-align: center; color: var(--muted); background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; }
     @media (max-width: 760px) {
       .steps { grid-template-columns: 1fr; }
+      .sync-banner { align-items: stretch; flex-direction: column; }
+      .sync-banner button { width: 100%; }
+      .bulk-export { align-items: stretch; flex-direction: column; }
+      .bulk-export button { width: 100%; }
     }
   </style>
 </head>
@@ -110,6 +169,14 @@
   <div class="wrap">
     <h1>微信聊天导出工具</h1>
     <div class="subtitle">从你自己的微信本地数据库中导出聊天记录为 JSON。程序只在本机运行，不会上传聊天记录。</div>
+
+    <div class="sync-banner">
+      <div>
+        <strong>微信有新消息？</strong>
+        <span>重新读取当前微信数据库和 WAL 增量，再刷新会话列表。微信需要保持登录并运行。</span>
+      </div>
+      <button id="syncLatestBtn">同步最新聊天</button>
+    </div>
 
     <div class="steps">
       <div class="card">
@@ -125,10 +192,10 @@
         <button id="extractBtn">提取密钥</button>
       </div>
       <div class="card">
-        <h2>3. 解密数据库</h2>
-        <div class="muted">解密到你本机的工具数据目录，不会修改微信原始文件。</div>
+        <h2>3. 重新解密</h2>
+        <div class="muted">重新生成解密副本并合并最新 WAL，不会修改微信原始文件。</div>
         <div class="status" id="decryptStatus"></div>
-        <button id="decryptBtn">解密数据库</button>
+        <button id="decryptBtn">重新解密数据库</button>
       </div>
     </div>
 
@@ -136,8 +203,18 @@
       <h2>选择会话并导出</h2>
       <div class="toolbar">
         <input id="filter" placeholder="搜索备注、昵称或微信号">
-        <button class="secondary" id="refreshChatsBtn">刷新会话列表</button>
+        <label class="checkline"><input id="syncBeforeExport" type="checkbox" checked> 导出前自动同步</label>
+        <button class="secondary" id="refreshChatsBtn">只刷新会话列表</button>
       </div>
+      <div class="bulk-export">
+        <div>
+          <strong>导出全部聊天记录</strong>
+          <span>包含单聊和群聊；文本直接导出，图片、语音等保留为可读类型占位，并附带总索引。</span>
+        </div>
+        <button id="exportAllBtn">导出全部聊天记录</button>
+      </div>
+      <div class="status" id="exportStatus"></div>
+      <div class="sync-detail" id="syncDetail">尚未同步</div>
       <div id="chatArea"><div class="empty">解密完成后，这里会显示可导出的会话。</div></div>
     </div>
 
@@ -150,6 +227,8 @@
   <script>
     const $ = (id) => document.getElementById(id);
     let chats = [];
+    let syncing = false;
+    let exportingAll = false;
 
     function log(text, isError = false) {
       const el = $("log");
@@ -166,15 +245,74 @@
       return data;
     }
 
+    function syncFailures(sync) {
+      return Array.isArray(sync?.decrypt?.failures) ? sync.decrypt.failures : [];
+    }
+
+    function criticalMessageFailures(sync) {
+      return syncFailures(sync).filter((item) =>
+        /^message\/message_\d+\.db$/i.test(String(item.file || "")),
+      );
+    }
+
+    function showSyncOutcome(result) {
+      const sync = result.sync || {};
+      const decrypt = sync.decrypt || {};
+      const failures = syncFailures(sync);
+      const critical = criticalMessageFailures(sync);
+      const failed = Number(decrypt.failed || 0);
+      const keyError = sync.key_result?.refresh_error;
+      const when = sync.synced_at
+        ? new Date(sync.synced_at).toLocaleString("zh-CN")
+        : "刚刚";
+      const latest = sync.latest_message_time
+        ? ` · 最新消息 ${sync.latest_message_time}`
+        : "";
+
+      let summary = `上次完整同步：${when} · ${(result.chats || []).length} 个会话${latest}`;
+      if (critical.length) {
+        summary += ` · ${critical.length} 个消息库未更新`;
+      } else if (failed) {
+        summary += ` · 消息库已更新，${failed} 个搜索/辅助库未重建`;
+      } else {
+        summary += " · 已是最新";
+      }
+      $("syncDetail").textContent = summary;
+
+      if (critical.length) {
+        $("decryptStatus").textContent =
+          `消息数据库未完整同步，${critical.length} 个消息库需要重新提取密钥`;
+        $("decryptStatus").className = "status err";
+      } else if (keyError) {
+        $("decryptStatus").textContent =
+          "数据库密钥已变化，自动更新失败；请以管理员权限运行并点击“提取密钥”";
+        $("decryptStatus").className = "status warn";
+      } else if (failed) {
+        $("decryptStatus").textContent =
+          `消息数据库已更新；${failed} 个全文搜索或辅助库未能重建，不影响聊天导出`;
+        $("decryptStatus").className = "status warn";
+      } else {
+        $("decryptStatus").textContent = "数据库和最新消息已同步";
+        $("decryptStatus").className = "status ok";
+      }
+    }
+
     async function refreshState() {
       try {
         const data = await api("/api/state");
         const s = data.state;
         $("dbDir").textContent = s.db_dir || "未检测到微信数据目录";
-        $("stateStatus").textContent = s.keys_exist
-          ? `已保存 ${s.key_count} 个数据库密钥`
-          : "还没有保存密钥";
-        $("stateStatus").className = "status " + (s.keys_exist ? "ok" : "");
+        if (!s.keys_exist) {
+          $("stateStatus").textContent = "还没有保存密钥";
+          $("stateStatus").className = "status";
+        } else if (s.keys_match_source === false) {
+          const changed = Number(s.salt_mismatch_count || 0) + Number(s.missing_key_count || 0);
+          $("stateStatus").textContent = `${changed} 个数据库的密钥已变化，请重新提取`;
+          $("stateStatus").className = "status warn";
+        } else {
+          $("stateStatus").textContent = `已保存 ${s.key_count} 个数据库密钥`;
+          $("stateStatus").className = "status ok";
+        }
         if (s.decrypted_exist) {
           $("decryptStatus").textContent = "数据库已解密";
           $("decryptStatus").className = "status ok";
@@ -182,6 +320,13 @@
         } else {
           $("decryptStatus").textContent = "还没有解密数据库";
           $("decryptStatus").className = "status";
+        }
+        if (s.last_sync) {
+          const when = new Date(s.last_sync).toLocaleString("zh-CN");
+          $("syncDetail").textContent = `上次完整同步：${when}` +
+            (s.needs_sync ? " · 微信数据或密钥已有变化，建议重新同步" : " · 已是最新");
+        } else {
+          $("syncDetail").textContent = "尚未完整同步最新数据库";
         }
       } catch (err) {
         $("stateStatus").textContent = err.message;
@@ -210,23 +355,54 @@
 
     async function decryptDbs() {
       $("decryptBtn").disabled = true;
-      $("decryptStatus").textContent = "正在解密数据库，通常需要几秒到几十秒…";
+      $("decryptStatus").textContent = "正在重新解密并合并最新增量，通常需要几秒到几十秒…";
       $("decryptStatus").className = "status";
       try {
-        await api("/api/decrypt", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ force: false }),
-        });
-        $("decryptStatus").textContent = "解密完成";
-        $("decryptStatus").className = "status ok";
-        log("数据库解密完成。");
-        await refreshChats();
+        const result = await syncLatest({ quiet: true });
+        showSyncOutcome(result);
+        log("数据库重新读取已完成，请查看上方同步状态。");
       } catch (err) {
         $("decryptStatus").textContent = err.message;
         $("decryptStatus").className = "status err";
         log("解密失败：" + err.message, true);
       } finally {
+        $("decryptBtn").disabled = false;
+      }
+    }
+
+    async function syncLatest({ quiet = false } = {}) {
+      if (syncing) throw new Error("正在同步，请稍候");
+      syncing = true;
+      $("syncLatestBtn").disabled = true;
+      $("decryptBtn").disabled = true;
+      if (!quiet) log("正在重新读取微信数据库、WAL 最新增量和会话列表…");
+      try {
+        const data = await api("/api/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        chats = data.result.chats || [];
+        renderChats();
+        showSyncOutcome(data.result);
+        const failed = Number(data.result.sync?.decrypt?.failed || 0);
+        const critical = criticalMessageFailures(data.result.sync);
+        log(
+          `同步完成：${chats.length} 个会话`
+          + (critical.length
+            ? `；${critical.length} 个消息库失败，请重新提取密钥后再试。`
+            : failed
+              ? `；消息库正常，${failed} 个辅助库未重建。`
+              : "。"),
+          Boolean(critical.length),
+        );
+        return data.result;
+      } catch (err) {
+        if (!quiet) log("同步失败：" + err.message, true);
+        throw err;
+      } finally {
+        syncing = false;
+        $("syncLatestBtn").disabled = false;
         $("decryptBtn").disabled = false;
       }
     }
@@ -279,14 +455,80 @@
     async function exportChat(username) {
       log(`正在导出 ${username} …`);
       try {
+        if ($("syncBeforeExport").checked) {
+          const result = await syncLatest({ quiet: true });
+          if (criticalMessageFailures(result.sync).length) {
+            throw new Error("消息数据库未完整同步，已停止导出；请重新提取密钥后再试");
+          }
+        }
         const data = await api("/api/export", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username }),
         });
         log(`导出成功：${data.result.message_count} 条消息\n文件：${data.result.path}`);
+        showDownload(data.result, "下载这个会话的 JSON");
       } catch (err) {
         log("导出失败：" + err.message, true);
+      }
+    }
+
+    function formatBytes(bytes) {
+      const value = Number(bytes || 0);
+      if (value < 1024) return `${value} B`;
+      if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+      if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
+      return `${(value / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    }
+
+    function showDownload(result, label) {
+      const status = $("exportStatus");
+      const link = document.createElement("a");
+      status.className = "status";
+      link.className = "download-link";
+      link.href = result.download_url;
+      link.download = result.file_name || "";
+      link.textContent = label;
+      status.replaceChildren(link);
+    }
+
+    async function exportAllChats() {
+      if (exportingAll || syncing) return;
+      exportingAll = true;
+      $("exportAllBtn").disabled = true;
+      $("exportStatus").textContent = "";
+      log("正在准备全部聊天记录。消息较多时可能需要几十秒，请不要关闭程序…");
+      try {
+        if ($("syncBeforeExport").checked) {
+          const syncResult = await syncLatest({ quiet: true });
+          if (criticalMessageFailures(syncResult.sync).length) {
+            throw new Error("消息数据库未完整同步，已停止导出；请重新提取密钥后再试");
+          }
+        }
+        const data = await api("/api/export-all", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const result = data.result;
+        showDownload(
+          result,
+          `下载全部聊天记录（${result.chat_count} 个会话 · ${formatBytes(result.size_bytes)}）`,
+        );
+        log(
+          `全部导出完成：${result.chat_count} 个会话，`
+          + `${result.chatroom_count} 个群聊，${result.single_chat_count} 个单聊，`
+          + `${result.message_count} 条消息（文本和类型占位）`
+          + (result.failed_chat_count ? `；${result.failed_chat_count} 个会话失败。` : "。"),
+          Boolean(result.failed_chat_count),
+        );
+      } catch (err) {
+        $("exportStatus").textContent = err.message;
+        $("exportStatus").className = "status err";
+        log("全部导出失败：" + err.message, true);
+      } finally {
+        exportingAll = false;
+        $("exportAllBtn").disabled = false;
       }
     }
 
@@ -300,9 +542,11 @@
     }
 
     $("refreshStateBtn").addEventListener("click", refreshState);
+    $("syncLatestBtn").addEventListener("click", () => syncLatest());
     $("extractBtn").addEventListener("click", extractKeys);
     $("decryptBtn").addEventListener("click", decryptDbs);
     $("refreshChatsBtn").addEventListener("click", refreshChats);
+    $("exportAllBtn").addEventListener("click", exportAllChats);
     $("filter").addEventListener("input", renderChats);
 
     refreshState();

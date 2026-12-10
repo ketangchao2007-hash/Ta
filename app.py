@@ -77,6 +77,7 @@ DEFAULT_SETTINGS = {
     "daily_report_auto": False,
     "daily_report_auto_time": "21:30",
     "proactive_reminders": True,
+    "obsidian_vault_dir": "",
 }
 
 VOICE_ENGINES = {"short_clone", "gpt_sovits", "cloud"}
@@ -95,7 +96,7 @@ def read_json(path, default):
     try:
         with path.open("r", encoding="utf-8") as f:
             return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError):
         return default
 
 
@@ -120,13 +121,136 @@ def get_database():
 
 
 _knowledge_base = None
+_knowledge_base_path = None
+
+
+def _normalize_vault_path(value):
+    raw = str(value or "").strip().strip('"').strip("'")
+    if not raw:
+        return None
+    raw = os.path.expandvars(os.path.expanduser(raw))
+    try:
+        return Path(raw).resolve()
+    except OSError:
+        return None
+
+
+def _is_obsidian_vault(path):
+    return bool(path and path.is_dir() and (path / ".obsidian").is_dir())
+
+
+def _configured_obsidian_vault(settings=None):
+    settings = settings or load_settings()
+    path = _normalize_vault_path(settings.get("obsidian_vault_dir"))
+    return path if _is_obsidian_vault(path) else None
+
+
+def _obsidian_config_files():
+    candidates = []
+    for env_name in ("APPDATA", "LOCALAPPDATA"):
+        root = os.environ.get(env_name)
+        if root:
+            candidates.extend(
+                [
+                    Path(root) / "obsidian" / "obsidian.json",
+                    Path(root) / "Obsidian" / "obsidian.json",
+                ]
+            )
+    home = Path.home()
+    candidates.extend(
+        [
+            home / ".config" / "obsidian" / "obsidian.json",
+            home / "Library" / "Application Support" / "obsidian" / "obsidian.json",
+        ]
+    )
+    return list(dict.fromkeys(candidates))
+
+
+def discover_obsidian_vaults(settings=None):
+    settings = settings or load_settings()
+    current = _configured_obsidian_vault(settings)
+    found = {}
+    for config_file in _obsidian_config_files():
+        data = read_json(config_file, {})
+        vaults = data.get("vaults") if isinstance(data, dict) else None
+        if not isinstance(vaults, dict):
+            continue
+        for entry in vaults.values():
+            if not isinstance(entry, dict):
+                continue
+            path = _normalize_vault_path(entry.get("path"))
+            if not _is_obsidian_vault(path):
+                continue
+            found[str(path)] = {
+                "name": path.name,
+                "path": str(path),
+                "last_opened": entry.get("ts") or 0,
+                "is_current": bool(current and path == current),
+            }
+    if current and str(current) not in found:
+        found[str(current)] = {
+            "name": current.name,
+            "path": str(current),
+            "last_opened": 0,
+            "is_current": True,
+        }
+    def sort_key(item):
+        try:
+            last_opened = float(item["last_opened"] or 0)
+        except (TypeError, ValueError):
+            last_opened = 0
+        return (not item["is_current"], -last_opened)
+
+    return sorted(found.values(), key=sort_key)
 
 
 def get_knowledge_base():
-    global _knowledge_base
-    if _knowledge_base is None:
-        _knowledge_base = KnowledgeBase(KNOWLEDGE_DIR, get_database())
+    global _knowledge_base, _knowledge_base_path
+    settings = load_settings()
+    vault_dir = _configured_obsidian_vault(settings) or KNOWLEDGE_DIR
+    vault_dir = vault_dir.resolve()
+    if _knowledge_base is None or _knowledge_base_path != vault_dir:
+        _knowledge_base = KnowledgeBase(vault_dir, get_database())
+        _knowledge_base_path = vault_dir
     return _knowledge_base
+
+
+def reset_knowledge_base_cache():
+    global _knowledge_base, _knowledge_base_path
+    _knowledge_base = None
+    _knowledge_base_path = None
+
+
+def knowledge_snapshot():
+    settings = load_settings()
+    knowledge = get_knowledge_base()
+    knowledge.refresh_index()
+    notes = knowledge.database.list_notes(2000)
+    active_vault = knowledge.vault_dir.resolve()
+    configured = _normalize_vault_path(settings.get("obsidian_vault_dir"))
+    connected = bool(configured and configured == active_vault)
+    return {
+        "stats": {
+            **knowledge.stats(),
+            **get_database().stats(),
+            "obsidian_connected": connected,
+            "obsidian_vault_name": active_vault.name if connected else "",
+            "obsidian_configured_dir": str(configured) if configured else "",
+            "obsidian_vaults": discover_obsidian_vaults(settings),
+        },
+        "notes": [
+            {
+                "slug": note["slug"],
+                "title": note["title"],
+                "tags": note["tags"],
+                "source": note["source"],
+                "updated_at": note["updated_at"],
+                "size": len(note["content"]),
+            }
+            for note in notes
+        ],
+        "graph": knowledge.graph(),
+    }
 
 
 _voice_process = None
@@ -1642,26 +1766,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(run_diagnostics())
         elif path == "/api/database":
             self._send_json(get_database().stats())
-        elif path == "/api/knowledge":
-            knowledge = get_knowledge_base()
-            notes = knowledge.database.list_notes(2000)
+        elif path == "/api/obsidian/vaults":
+            settings = load_settings()
+            current = _configured_obsidian_vault(settings)
             self._send_json(
                 {
-                    "stats": {**knowledge.stats(), **get_database().stats()},
-                    "notes": [
-                        {
-                            "slug": note["slug"],
-                            "title": note["title"],
-                            "tags": note["tags"],
-                            "source": note["source"],
-                            "updated_at": note["updated_at"],
-                            "size": len(note["content"]),
-                        }
-                        for note in notes
-                    ],
-                    "graph": knowledge.graph(),
+                    "ok": True,
+                    "connected": bool(current),
+                    "current": str(current) if current else "",
+                    "vaults": discover_obsidian_vaults(settings),
                 }
             )
+        elif path == "/api/knowledge":
+            self._send_json(knowledge_snapshot())
         elif path == "/api/knowledge/export":
             archive = get_knowledge_base().export_zip()
             self._send_bytes(
@@ -1744,6 +1861,90 @@ class Handler(BaseHTTPRequestHandler):
                     current["cloud_tts_api_key"] = load_settings().get("cloud_tts_api_key", "")
                 save_settings(current)
                 self._send_json(self._public_settings(current))
+            elif path == "/api/obsidian/connect":
+                raw = json.loads(self._read_body().decode("utf-8"))
+                vault_dir = _normalize_vault_path(raw.get("path"))
+                if not _is_obsidian_vault(vault_dir):
+                    raise ValueError(
+                        "请选择已经由 Obsidian 打开过的 Vault 文件夹，"
+                        "目录中需要包含 .obsidian 配置夹"
+                    )
+                migrate = bool(raw.get("migrate", True))
+                documents = []
+                if migrate:
+                    current_knowledge = get_knowledge_base()
+                    materials_root = current_knowledge.materials_dir.resolve()
+                    for note in current_knowledge.database.list_notes(2000):
+                        try:
+                            note_path = Path(note["path"]).resolve()
+                        except OSError:
+                            continue
+                        if materials_root in note_path.parents and note["content"].strip():
+                            try:
+                                source_markdown = note_path.read_text(encoding="utf-8")
+                                source_content = current_knowledge.strip_frontmatter(
+                                    source_markdown
+                                )
+                            except OSError:
+                                source_content = current_knowledge.strip_frontmatter(
+                                    note["content"]
+                                )
+                            documents.append(
+                                {
+                                    "name": f"{note['title']}.md",
+                                    "content": source_content,
+                                }
+                            )
+                current = load_settings()
+                current["obsidian_vault_dir"] = str(vault_dir)
+                save_settings(current)
+                reset_knowledge_base_cache()
+                knowledge = get_knowledge_base()
+                imported = 0
+                for document in documents:
+                    try:
+                        knowledge.import_text(
+                            document["name"],
+                            document["content"],
+                            source="obsidian-migration",
+                        )
+                        imported += 1
+                    except Exception:
+                        continue
+                self._send_json(
+                    {
+                        "ok": True,
+                        "migrated": imported,
+                        **knowledge_snapshot(),
+                    }
+                )
+            elif path == "/api/obsidian/disconnect":
+                current = load_settings()
+                current["obsidian_vault_dir"] = ""
+                save_settings(current)
+                reset_knowledge_base_cache()
+                self._send_json({"ok": True, **knowledge_snapshot()})
+            elif path == "/api/obsidian/open":
+                vault_dir = _configured_obsidian_vault(load_settings())
+                if not vault_dir:
+                    raise ValueError("还没有接入 Obsidian Vault")
+                opened = webbrowser.open(
+                    "obsidian://open?" + urllib.parse.urlencode({"path": str(vault_dir)}),
+                    new=2,
+                )
+                self._send_json(
+                    {
+                        "ok": True,
+                        "opened": bool(opened),
+                        "message": "已请求在 Obsidian 中打开"
+                        if opened
+                        else "系统没有找到 Obsidian 协议，请手动打开 Vault",
+                    }
+                )
+            elif path == "/api/obsidian/sync":
+                knowledge = get_knowledge_base()
+                indexed = knowledge.refresh_index()
+                self._send_json({"ok": True, "indexed": indexed, **knowledge_snapshot()})
             elif path == "/api/memories":
                 raw = json.loads(self._read_body().decode("utf-8"))
                 memory = get_database().add_memory(
