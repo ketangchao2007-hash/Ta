@@ -714,6 +714,111 @@
       font-size: 9px;
       line-height: 1.45;
     }
+    .deskbox-state,
+    .personal-inbox-status {
+      margin-top: 9px;
+      padding: 9px 10px;
+      color: #6f7d91;
+      border: 1px solid rgba(74, 99, 132, 0.11);
+      border-radius: 9px;
+      background: rgba(247, 250, 253, 0.78);
+      font-size: 9px;
+      line-height: 1.5;
+    }
+    .deskbox-state.ok,
+    .personal-inbox-status.ok {
+      color: #2f695f;
+      border-color: rgba(66, 154, 139, 0.16);
+      background: rgba(232, 248, 244, 0.72);
+    }
+    .deskbox-state.err,
+    .personal-inbox-status.err {
+      color: #9b4848;
+      border-color: rgba(180, 80, 80, 0.14);
+      background: rgba(255, 245, 245, 0.72);
+    }
+    .deskbox-flow {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 7px;
+      margin-top: 10px;
+    }
+    .deskbox-flow div {
+      padding: 8px;
+      color: #64748a;
+      border: 1px solid rgba(73, 94, 126, 0.1);
+      border-radius: 9px;
+      background: rgba(250, 252, 255, 0.8);
+      font-size: 8px;
+      line-height: 1.45;
+    }
+    .deskbox-flow strong {
+      display: block;
+      margin-bottom: 3px;
+      color: #3f5069;
+      font-size: 9px;
+    }
+    .personal-inbox-list {
+      max-height: 330px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 9px;
+    }
+    .personal-inbox-item {
+      padding: 10px;
+      border: 1px solid rgba(73, 94, 126, 0.11);
+      border-radius: 10px;
+      background: rgba(250, 252, 255, 0.84);
+    }
+    .personal-inbox-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .personal-inbox-item p {
+      margin: 7px 0 0;
+      color: #435168;
+      font-size: 10px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .personal-inbox-meta {
+      color: #8490a2;
+      font-size: 8px;
+    }
+    .personal-inbox-source {
+      padding: 2px 7px;
+      color: #37635d;
+      border-radius: 999px;
+      background: rgba(226, 247, 242, 0.85);
+      font-size: 8px;
+    }
+    .personal-inbox-actions {
+      display: flex;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .personal-inbox-actions button {
+      width: auto;
+      padding: 5px 8px;
+      border-radius: 7px;
+      box-shadow: none;
+      font-size: 8px;
+    }
+    .personal-inbox-actions .accept {
+      color: #2f695f;
+      border: 1px solid rgba(66, 154, 139, 0.16);
+      background: rgba(226, 247, 242, 0.82);
+    }
+    .personal-inbox-actions .reject {
+      color: #8f5e62;
+      border: 1px solid rgba(176, 100, 106, 0.14);
+      background: rgba(255, 244, 245, 0.8);
+    }
     .advanced-card {
       padding: 0;
       overflow: hidden;
@@ -2718,6 +2823,90 @@
         </div>
       </section>
 
+      <section class="card" id="personalInboxCard">
+        <div class="card-head"><h2>个人信息收件箱</h2><span class="card-kicker">先审阅 · 再记忆</span></div>
+        <p class="section-intro">把想让 Ta 记住的内容先放入收件箱。只有你确认的条目才会进入长期记忆和知识库，未确认内容不会自动用于对话。</p>
+        <div class="database-stats">
+          <div class="database-stat"><strong id="profileMemoryCount">0</strong><small>画像记忆</small></div>
+          <div class="database-stat"><strong id="profileCategoryCount">0</strong><small>偏好类别</small></div>
+          <div class="database-stat"><strong id="profileVersion">—</strong><small>画像版本</small></div>
+          <div class="database-stat"><strong id="profileInboxCount">0</strong><small>待审阅信息</small></div>
+        </div>
+        <div class="deskbox-state" id="personalProfileSummary">Ta 尚未形成个人画像。</div>
+        <label for="personalInboxInput">新增一条个人信息</label>
+        <textarea id="personalInboxInput" placeholder="例如：我在晚上更容易专注；每周日需要整理下周计划；请不要在对话中主动提及某个话题。"></textarea>
+        <div class="row">
+          <div>
+            <label for="personalInboxSource">来源</label>
+            <select id="personalInboxSource">
+              <option value="manual">手动记录</option>
+              <option value="deskbox">DeskBox</option>
+              <option value="obsidian">Obsidian</option>
+              <option value="file">文件</option>
+              <option value="other">其他</option>
+            </select>
+          </div>
+          <div>
+            <label for="personalInboxCategory">建议类别</label>
+            <select id="personalInboxCategory">
+              <option value="偏好">偏好</option>
+              <option value="工作习惯">工作习惯</option>
+              <option value="学习习惯">学习习惯</option>
+              <option value="重要约定">重要约定</option>
+              <option value="生活信息">生活信息</option>
+              <option value="目标">目标</option>
+              <option value="其他" selected>其他</option>
+            </select>
+          </div>
+          <div>
+            <label for="personalInboxImportance">重要度</label>
+            <select id="personalInboxImportance">
+              <option value="1">1 · 很低</option>
+              <option value="2">2 · 较低</option>
+              <option value="3" selected>3 · 普通</option>
+              <option value="4">4 · 较高</option>
+              <option value="5">5 · 很重要</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <button id="personalInboxAddBtn" type="button">放入收件箱</button>
+          <button class="secondary" id="personalInboxFileBtn" type="button">从文件导入</button>
+          <button class="secondary" id="personalInboxRefreshBtn" type="button">刷新收件箱</button>
+        </div>
+        <input id="personalInboxFiles" type="file" accept=".md,.txt,.json,.csv" multiple hidden>
+        <div class="personal-inbox-status" id="personalInboxStatus">尚未读取个人信息收件箱</div>
+        <div class="personal-inbox-list" id="personalInboxList"></div>
+        <details class="card-help">
+          <summary>为什么还要经过收件箱？</summary>
+          <p>个人助手需要持续学习，但不应未经确认就吸收敏感信息。收件箱保留了来源、类别、重要度和审阅状态；忽略的条目不会变成长期记忆。</p>
+        </details>
+      </section>
+
+      <section class="card" id="deskboxCard">
+        <div class="card-head"><h2>DeskBox 桌面联动</h2><span class="card-kicker">Windows · MCP</span></div>
+        <p class="section-intro">把 Ta 的状态显示在 DeskBox 桌面小组件中。连接通过 DeskBox 官方 stdio MCP，不开放新的网络端口，也不读取没有授权的个人文件。</p>
+        <div class="deskbox-flow">
+          <div><strong>Ta 本地服务</strong>提供对话、记忆和日程状态</div>
+          <div><strong>DeskBox MCP</strong>通过命名管道与本机宿主通信</div>
+          <div><strong>Agent HUD</strong>显示状态并接收事件</div>
+        </div>
+        <label for="deskboxExe">DeskBox.exe 路径（留空自动检测）</label>
+        <input id="deskboxExe" placeholder="例如 D:\DeskBox\DeskBox.exe">
+        <label class="checkline"><input id="deskboxAutoSync" type="checkbox" checked> Ta 对话、记忆变化时自动推送桌面状态</label>
+        <div class="row">
+          <button class="secondary" id="deskboxDetectBtn" type="button">检测 DeskBox</button>
+          <button id="deskboxConnectBtn" type="button">连接并创建 Ta 状态卡片</button>
+          <button class="secondary" id="deskboxPushBtn" type="button">立即推送状态</button>
+          <button class="secondary" id="deskboxDisableBtn" type="button">断开联动</button>
+        </div>
+        <div class="deskbox-state" id="deskboxStatus">正在检测 DeskBox…</div>
+        <details class="card-help">
+          <summary>桌面卡片会自动出现吗？</summary>
+          <p>首次点击“连接并创建 Ta 状态卡片”时，Ta 会调用 DeskBox 官方的 <strong>agent-hud</strong> 能力。之后可以在 DeskBox 中像其他小组件一样移动、收起或隐藏。</p>
+        </details>
+      </section>
+
       <section class="card" id="voiceCard">
         <div class="card-head"><h2>语音模型</h2><span class="card-kicker">可选增强</span></div>
         <p class="section-intro">只影响声音，不影响文字聊天。先选择最适合自己的语音方式，下面只显示对应设置。</p>
@@ -3989,6 +4178,282 @@
         empty.className = "memory-empty";
         empty.textContent = `数据库读取失败：${err.message}`;
         $("memoryList").appendChild(empty);
+      }
+    }
+
+    async function loadPersonalInbox() {
+      $("personalInboxStatus").textContent = "正在读取个人信息收件箱…";
+      $("personalInboxStatus").className = "personal-inbox-status";
+      try {
+        const [response, profileResponse] = await Promise.all([
+          fetch("/api/personal-inbox?status=pending"),
+          fetch("/api/personal-profile"),
+        ]);
+        const data = await response.json();
+        const profileData = await profileResponse.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "读取失败");
+        if (!profileResponse.ok || !profileData.ok) {
+          throw new Error(profileData.error || "个人画像读取失败");
+        }
+        renderPersonalInbox(data.items || []);
+        const pending = Number(data.stats?.pending || 0);
+        const profile = profileData.profile || {};
+        $("profileMemoryCount").textContent = String(profile.memory_count || 0);
+        $("profileCategoryCount").textContent = String((profile.categories || []).length);
+        $("profileVersion").textContent = profile.version || "—";
+        $("profileInboxCount").textContent = String(pending);
+        $("personalProfileSummary").textContent =
+          profile.summary || "Ta 尚未形成个人画像。";
+        $("personalProfileSummary").className = "deskbox-state ok";
+        $("personalInboxStatus").textContent = pending
+          ? `有 ${pending} 条个人信息等待你确认`
+          : "收件箱为空；新信息不会未经确认进入长期记忆";
+        $("personalInboxStatus").className = "personal-inbox-status ok";
+      } catch (err) {
+        $("personalInboxStatus").textContent = `收件箱读取失败：${err.message}`;
+        $("personalInboxStatus").className = "personal-inbox-status err";
+      }
+    }
+
+    function renderPersonalInbox(items) {
+      const list = $("personalInboxList");
+      list.innerHTML = "";
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "memory-empty";
+        empty.textContent = "没有待审阅的个人信息";
+        list.appendChild(empty);
+        return;
+      }
+      items.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "personal-inbox-item";
+        const head = document.createElement("div");
+        head.className = "personal-inbox-head";
+        const source = document.createElement("span");
+        source.className = "personal-inbox-source";
+        source.textContent = `${item.source} · ${item.kind}`;
+        const meta = document.createElement("span");
+        meta.className = "personal-inbox-meta";
+        meta.textContent = `${item.category} · 重要度 ${item.importance} · ${item.sensitivity}`;
+        head.append(source, meta);
+        const text = document.createElement("p");
+        text.textContent = item.content;
+        const actions = document.createElement("div");
+        actions.className = "personal-inbox-actions";
+        const accept = document.createElement("button");
+        accept.type = "button";
+        accept.className = "accept";
+        accept.textContent = "确认并记住";
+        accept.addEventListener("click", () => acceptPersonalInboxItem(item));
+        const reject = document.createElement("button");
+        reject.type = "button";
+        reject.className = "reject";
+        reject.textContent = "忽略";
+        reject.addEventListener("click", () => rejectPersonalInboxItem(item.id));
+        actions.append(accept, reject);
+        card.append(head, text, actions);
+        list.appendChild(card);
+      });
+    }
+
+    async function addPersonalInboxItem(content, source, kind = "note", title = "") {
+      const payload = {
+        content,
+        source,
+        kind,
+        title,
+        category: $("personalInboxCategory").value,
+        importance: Number($("personalInboxImportance").value || 3),
+        sensitivity: content.length > 3000 ? "high" : "normal",
+      };
+      const response = await fetch("/api/personal-inbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "保存失败");
+      return data.item;
+    }
+
+    async function submitPersonalInbox() {
+      const content = $("personalInboxInput").value.trim();
+      if (!content) {
+        $("personalInboxInput").focus();
+        return;
+      }
+      $("personalInboxAddBtn").disabled = true;
+      try {
+        await addPersonalInboxItem(
+          content,
+          $("personalInboxSource").value || "manual",
+          "note",
+          "手动记录",
+        );
+        $("personalInboxInput").value = "";
+        await loadPersonalInbox();
+        $("personalInboxStatus").textContent = "已放入收件箱，确认后才会成为长期记忆";
+      } catch (err) {
+        $("personalInboxStatus").textContent = `保存失败：${err.message}`;
+        $("personalInboxStatus").className = "personal-inbox-status err";
+      } finally {
+        $("personalInboxAddBtn").disabled = false;
+      }
+    }
+
+    async function uploadPersonalInboxFiles() {
+      const files = [...$("personalInboxFiles").files];
+      if (!files.length) return;
+      $("personalInboxStatus").textContent = `正在把 ${files.length} 个文件放入收件箱…`;
+      try {
+        for (const file of files) {
+          const content = await file.text();
+          await addPersonalInboxItem(content, "file", "document", file.name);
+        }
+        await loadPersonalInbox();
+        $("personalInboxStatus").textContent = `已加入 ${files.length} 个待审阅文件`;
+      } catch (err) {
+        $("personalInboxStatus").textContent = `文件导入失败：${err.message}`;
+        $("personalInboxStatus").className = "personal-inbox-status err";
+      } finally {
+        $("personalInboxFiles").value = "";
+      }
+    }
+
+    async function acceptPersonalInboxItem(item) {
+      try {
+        const response = await fetch("/api/personal-inbox/accept", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: item.id,
+            category: item.category,
+            importance: item.importance,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "确认失败");
+        await Promise.all([loadPersonalInbox(), loadDatabase()]);
+        $("personalInboxStatus").textContent = "已确认，并同步到长期记忆和知识库";
+      } catch (err) {
+        $("personalInboxStatus").textContent = `确认失败：${err.message}`;
+        $("personalInboxStatus").className = "personal-inbox-status err";
+      }
+    }
+
+    async function rejectPersonalInboxItem(id) {
+      try {
+        const response = await fetch("/api/personal-inbox/reject", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "忽略失败");
+        await loadPersonalInbox();
+        $("personalInboxStatus").textContent = "已忽略该条目，不会进入长期记忆";
+      } catch (err) {
+        $("personalInboxStatus").textContent = `忽略失败：${err.message}`;
+        $("personalInboxStatus").className = "personal-inbox-status err";
+      }
+    }
+
+    function renderDeskboxState(state) {
+      const status = $("deskboxStatus");
+      const path = state?.executable || "";
+      $("deskboxExe").value = path;
+      $("deskboxAutoSync").checked = state?.auto_sync !== false;
+      $("deskboxPushBtn").disabled = !state?.enabled;
+      $("deskboxDisableBtn").disabled = !state?.enabled;
+      if (!state?.installed) {
+        status.textContent = "没有自动找到 DeskBox。请填写 DeskBox.exe 路径，或先安装 DeskBox 1.6+。";
+        status.className = "deskbox-state err";
+      } else if (state.enabled) {
+        status.textContent = `已连接：${path} · Agent HUD 状态卡片已启用`;
+        status.className = "deskbox-state ok";
+      } else {
+        status.textContent = `已检测到 DeskBox：${path}。点击连接后才会创建状态卡片。`;
+        status.className = "deskbox-state";
+      }
+    }
+
+    async function loadDeskboxState() {
+      try {
+        const response = await fetch("/api/deskbox/state");
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "检测失败");
+        renderDeskboxState(data);
+      } catch (err) {
+        $("deskboxStatus").textContent = `DeskBox 检测失败：${err.message}`;
+        $("deskboxStatus").className = "deskbox-state err";
+      }
+    }
+
+    async function connectDeskbox() {
+      $("deskboxConnectBtn").disabled = true;
+      $("deskboxStatus").textContent = "正在通过 MCP 连接 DeskBox 并创建 Agent HUD…";
+      $("deskboxStatus").className = "deskbox-state";
+      try {
+        const response = await fetch("/api/deskbox/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            path: $("deskboxExe").value.trim(),
+            auto_sync: $("deskboxAutoSync").checked,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "连接失败");
+        renderDeskboxState(data.state);
+        const tools = data.probe?.tool_count || 0;
+        $("deskboxStatus").textContent =
+          `DeskBox 已连接，MCP 工具 ${tools} 个；Agent HUD 已接收 Ta 状态。`;
+        $("deskboxStatus").className = "deskbox-state ok";
+      } catch (err) {
+        $("deskboxStatus").textContent = `DeskBox 连接失败：${err.message}`;
+        $("deskboxStatus").className = "deskbox-state err";
+      } finally {
+        $("deskboxConnectBtn").disabled = false;
+      }
+    }
+
+    async function pushDeskboxStatus() {
+      $("deskboxPushBtn").disabled = true;
+      try {
+        const response = await fetch("/api/deskbox/push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "推送失败");
+        renderDeskboxState(data.state);
+        $("deskboxStatus").textContent = "Ta 状态已推送到 DeskBox Agent HUD";
+        $("deskboxStatus").className = "deskbox-state ok";
+      } catch (err) {
+        $("deskboxStatus").textContent = `状态推送失败：${err.message}`;
+        $("deskboxStatus").className = "deskbox-state err";
+      } finally {
+        $("deskboxPushBtn").disabled = false;
+      }
+    }
+
+    async function disableDeskbox() {
+      try {
+        const response = await fetch("/api/deskbox/disable", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "断开失败");
+        renderDeskboxState(data.state);
+        $("deskboxStatus").textContent = "已断开 Ta 的自动推送；DeskBox 中的现有卡片不会被删除";
+        $("deskboxStatus").className = "deskbox-state";
+      } catch (err) {
+        $("deskboxStatus").textContent = `断开失败：${err.message}`;
+        $("deskboxStatus").className = "deskbox-state err";
       }
     }
 
@@ -5742,6 +6207,8 @@
       updateSetupGuide(data);
       loadVoiceState();
       loadDatabase();
+      loadPersonalInbox();
+      loadDeskboxState();
       startProactivePolling();
     }
 
@@ -6550,6 +7017,14 @@
       window.location.href = "/api/knowledge/export";
     });
     $("knowledgeFiles").addEventListener("change", uploadKnowledgeFiles);
+    $("personalInboxAddBtn").addEventListener("click", submitPersonalInbox);
+    $("personalInboxFileBtn").addEventListener("click", () => $("personalInboxFiles").click());
+    $("personalInboxFiles").addEventListener("change", uploadPersonalInboxFiles);
+    $("personalInboxRefreshBtn").addEventListener("click", loadPersonalInbox);
+    $("deskboxDetectBtn").addEventListener("click", loadDeskboxState);
+    $("deskboxConnectBtn").addEventListener("click", connectDeskbox);
+    $("deskboxPushBtn").addEventListener("click", pushDeskboxStatus);
+    $("deskboxDisableBtn").addEventListener("click", disableDeskbox);
     $("knowledgeGraph").addEventListener("pointerdown", (event) => {
       const canvas = $("knowledgeGraph");
       canvas.setPointerCapture?.(event.pointerId);

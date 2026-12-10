@@ -27,6 +27,11 @@
   "daily_report_include_chat": true,
   "daily_report_auto": false,
   "daily_report_auto_time": "21:30",
-  "proactive_reminders": true
+  "proactive_reminders": true,
+  "obsidian_vault_dir": "",
+  "deskbox_enabled": false,
+  "deskbox_exe": "",
+  "deskbox_widget_id": "agent-hud",
+  "deskbox_auto_sync": true
 }
 

@@ -1,5 +1,7 @@
 """Local SQLite storage for Ta chat messages and user-managed memories."""
 
+import json
+import hashlib
 import sqlite3
 import re
 from contextlib import closing
@@ -126,6 +128,23 @@ class TaDatabase:
                 );
                 CREATE INDEX IF NOT EXISTS idx_memory_candidates_status
                     ON memory_candidates(status, created_at DESC);
+                CREATE TABLE IF NOT EXISTS personal_inbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    kind TEXT NOT NULL DEFAULT 'note',
+                    title TEXT NOT NULL DEFAULT '',
+                    content TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT '其他',
+                    importance INTEGER NOT NULL DEFAULT 3,
+                    sensitivity TEXT NOT NULL DEFAULT 'normal',
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    memory_id INTEGER,
+                    created_at TEXT NOT NULL,
+                    reviewed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_personal_inbox_status
+                    ON personal_inbox(status, created_at DESC);
                 CREATE TABLE IF NOT EXISTS proactive_notification_log (
                     notice_key TEXT PRIMARY KEY,
                     sent_at TEXT NOT NULL
@@ -474,6 +493,212 @@ class TaDatabase:
                 (int(candidate_id),),
             )
             return cursor.rowcount > 0
+
+    def add_personal_inbox(
+        self,
+        content,
+        source="manual",
+        kind="note",
+        title="",
+        category="其他",
+        importance=3,
+        sensitivity="normal",
+        metadata=None,
+    ):
+        text = str(content or "").replace("\x00", "").strip()[:20000]
+        if not text:
+            raise ValueError("个人信息内容不能为空")
+        source = str(source or "manual").strip()[:40] or "manual"
+        kind = str(kind or "note").strip()[:40] or "note"
+        title = str(title or "").strip()[:160]
+        category = str(category or "其他").strip()[:30] or "其他"
+        sensitivity = str(sensitivity or "normal").strip()[:20] or "normal"
+        try:
+            importance = max(1, min(5, int(importance)))
+        except (TypeError, ValueError):
+            importance = 3
+        metadata_json = json.dumps(metadata or {}, ensure_ascii=False)[:8000]
+        now = self._local_now()
+        with closing(self._connect()) as connection, connection:
+            existing = connection.execute(
+                """
+                SELECT id FROM personal_inbox
+                WHERE status = 'pending' AND source = ? AND content = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (source, text),
+            ).fetchone()
+            if existing:
+                return self.get_personal_inbox_item(existing["id"])
+            cursor = connection.execute(
+                """
+                INSERT INTO personal_inbox(
+                    source, kind, title, content, category, importance,
+                    sensitivity, metadata_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    source,
+                    kind,
+                    title,
+                    text,
+                    category,
+                    importance,
+                    sensitivity,
+                    metadata_json,
+                    now,
+                ),
+            )
+            item_id = int(cursor.lastrowid)
+        return self.get_personal_inbox_item(item_id)
+
+    def get_personal_inbox_item(self, item_id):
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(
+                """
+                SELECT id, source, kind, title, content, category, importance,
+                       sensitivity, metadata_json, status, memory_id,
+                       created_at, reviewed_at
+                FROM personal_inbox WHERE id = ?
+                """,
+                (int(item_id),),
+            ).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        try:
+            item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+        except json.JSONDecodeError:
+            item["metadata"] = {}
+        return item
+
+    def list_personal_inbox(self, status="pending", limit=100):
+        status = str(status or "pending").strip()[:20]
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                """
+                SELECT id, source, kind, title, content, category, importance,
+                       sensitivity, metadata_json, status, memory_id,
+                       created_at, reviewed_at
+                FROM personal_inbox
+                WHERE status = ?
+                ORDER BY importance DESC, created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (status, max(1, min(300, int(limit)))),
+            )
+            items = []
+            for row in rows:
+                item = dict(row)
+                try:
+                    item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+                except json.JSONDecodeError:
+                    item["metadata"] = {}
+                items.append(item)
+            return items
+
+    def accept_personal_inbox_item(self, item_id, category=None, importance=None):
+        item = self.get_personal_inbox_item(item_id)
+        if not item or item["status"] != "pending":
+            return None
+        selected_category = str(category or item["category"] or "其他").strip()[:30] or "其他"
+        try:
+            selected_importance = max(
+                1,
+                min(5, int(importance if importance is not None else item["importance"])),
+            )
+        except (TypeError, ValueError):
+            selected_importance = int(item["importance"])
+        normalized = str(item["content"]).strip().casefold()
+        existing = next(
+            (
+                memory
+                for memory in self.list_memories(500)
+                if str(memory["content"]).strip().casefold() == normalized
+            ),
+            None,
+        )
+        memory = existing or self.add_memory(
+            item["content"],
+            selected_category,
+            selected_importance,
+            source=f"inbox:{item['source']}"[:30],
+            confidence=0.85 if item["sensitivity"] == "normal" else 0.7,
+        )
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                """
+                UPDATE personal_inbox
+                SET status = 'accepted', category = ?, importance = ?,
+                    memory_id = ?, reviewed_at = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                (
+                    selected_category,
+                    selected_importance,
+                    int(memory["id"]),
+                    self._local_now(),
+                    int(item_id),
+                ),
+            )
+        return memory
+
+    def reject_personal_inbox_item(self, item_id):
+        with closing(self._connect()) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE personal_inbox
+                SET status = 'rejected', reviewed_at = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                (self._local_now(), int(item_id)),
+            )
+            return cursor.rowcount > 0
+
+    def personal_profile(self):
+        memories = self.list_memories(500)
+        category_counts = {}
+        source_counts = {}
+        for memory in memories:
+            category = str(memory["category"] or "其他")
+            source = str(memory["source"] or "manual")
+            category_counts[category] = category_counts.get(category, 0) + 1
+            source_counts[source] = source_counts.get(source, 0) + 1
+        top_categories = sorted(
+            category_counts.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:8]
+        profile_basis = "\n".join(
+            f"{memory['id']}:{memory['updated_at']}:{memory['content']}"
+            for memory in sorted(memories, key=lambda item: int(item["id"]))
+        )
+        version = hashlib.sha256(profile_basis.encode("utf-8")).hexdigest()[:12]
+        latest = max(
+            (str(memory["updated_at"] or "") for memory in memories),
+            default="",
+        )
+        category_text = "、".join(f"{name} {count}" for name, count in top_categories)
+        summary = (
+            f"当前个人画像由 {len(memories)} 条已确认长期记忆构成。"
+            + (f" 主要覆盖：{category_text}。" if category_text else "")
+            + " 该画像是可审阅的规则快照，不会自动修改模型权重。"
+        )
+        return {
+            "version": version,
+            "memory_count": len(memories),
+            "last_updated": latest,
+            "categories": [
+                {"name": name, "count": count} for name, count in top_categories
+            ],
+            "sources": [
+                {"name": name, "count": count}
+                for name, count in sorted(
+                    source_counts.items(),
+                    key=lambda item: (-item[1], item[0]),
+                )
+            ],
+            "summary": summary,
+        }
 
     @staticmethod
     def _search_terms(query):
@@ -996,6 +1221,11 @@ class TaDatabase:
             conversation_count = int(
                 connection.execute("SELECT COUNT(*) FROM conversation_messages").fetchone()[0]
             )
+            inbox_pending = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM personal_inbox WHERE status = 'pending'"
+                ).fetchone()[0]
+            )
         size = self.path.stat().st_size if self.path.exists() else 0
         return {
             "path": str(self.path),
@@ -1003,5 +1233,6 @@ class TaDatabase:
             "memory_count": memory_count,
             "note_count": note_count,
             "conversation_count": conversation_count,
+            "inbox_pending": inbox_pending,
             "size": size,
         }

@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from database import TaDatabase
+import deskbox_bridge
 from knowledge import KnowledgeBase
 
 
@@ -78,6 +79,10 @@ DEFAULT_SETTINGS = {
     "daily_report_auto_time": "21:30",
     "proactive_reminders": True,
     "obsidian_vault_dir": "",
+    "deskbox_enabled": False,
+    "deskbox_exe": "",
+    "deskbox_widget_id": "agent-hud",
+    "deskbox_auto_sync": True,
 }
 
 VOICE_ENGINES = {"short_clone", "gpt_sovits", "cloud"}
@@ -253,12 +258,89 @@ def knowledge_snapshot():
     }
 
 
+def deskbox_state(settings):
+    executable = deskbox_bridge.discover_executable(settings)
+    return {
+        "installed": bool(executable),
+        "executable": str(executable) if executable else "",
+        "enabled": bool(settings.get("deskbox_enabled")),
+        "widget_id": str(settings.get("deskbox_widget_id") or "agent-hud"),
+        "auto_sync": bool(settings.get("deskbox_auto_sync", True)),
+    }
+
+
+def _deskbox_event(text, badge="Ta", tone="subtle", kind="status"):
+    return {
+        "id": f"ta-{uuid.uuid4().hex[:12]}",
+        "key": f"ta-{uuid.uuid4().hex[:12]}",
+        "kind": kind,
+        "badgeText": badge,
+        "badgeTone": tone,
+        "bodyText": str(text or "")[:500],
+        "timeDisplay": time.strftime("%H:%M"),
+    }
+
+
+def deskbox_push_state(
+    settings,
+    task_title="Ta 正在本地待命",
+    current_task="个人智能助手",
+    status_text="文字、记忆和桌面状态已连接",
+    status="ready",
+    progress=100,
+    is_busy=False,
+    event_text="",
+):
+    if not settings.get("deskbox_enabled"):
+        raise RuntimeError("DeskBox 桌面联动尚未启用")
+    executable = deskbox_bridge.discover_executable(settings)
+    if not executable:
+        raise RuntimeError("没有找到 DeskBox.exe")
+    state = {
+        "agentName": "Ta",
+        "taskTitle": str(task_title or "")[:160],
+        "currentTask": str(current_task or "")[:240],
+        "statusText": str(status_text or "")[:240],
+        "status": str(status or "ready")[:40],
+        "stepLabel": "TA LOCAL",
+        "level": "error" if status == "error" else "success",
+        "progress": str(max(0, min(100, int(progress)))),
+        "isBusy": "true" if is_busy else "false",
+        "updatedAt": time.strftime("%H:%M"),
+    }
+    event = _deskbox_event(event_text, tone="emerald") if event_text else None
+    result = deskbox_bridge.push_status(executable, state, event)
+    widget_id = result.get("widget_id")
+    if widget_id and widget_id != settings.get("deskbox_widget_id"):
+        settings["deskbox_widget_id"] = widget_id
+        save_settings(settings)
+    return result
+
+
+def deskbox_push_async(settings, **kwargs):
+    if not settings.get("deskbox_enabled") or not settings.get("deskbox_auto_sync", True):
+        return
+    threading.Thread(
+        target=lambda: _deskbox_push_async_worker(settings.copy(), kwargs),
+        daemon=True,
+    ).start()
+
+
+def _deskbox_push_async_worker(settings, kwargs):
+    with _deskbox_push_lock:
+        try:
+            deskbox_push_state(settings, **kwargs)
+        except Exception:
+            pass
+
+
 _voice_process = None
 _voice_api_generation = 0
 _applied_weights_key = None
 _asr_process = None
 _asr_process_key = None
 _asr_lock = threading.Lock()
+_deskbox_push_lock = threading.Lock()
 
 
 def _gpt_dir(settings):
@@ -1766,6 +1848,23 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(run_diagnostics())
         elif path == "/api/database":
             self._send_json(get_database().stats())
+        elif path == "/api/deskbox/state":
+            self._send_json(deskbox_state(load_settings()))
+        elif path == "/api/personal-inbox":
+            query = urllib.parse.parse_qs(self.path.partition("?")[2])
+            status = (query.get("status") or ["pending"])[0]
+            database = get_database()
+            self._send_json(
+                {
+                    "ok": True,
+                    "items": database.list_personal_inbox(status=status),
+                    "stats": {
+                        "pending": len(database.list_personal_inbox(status="pending", limit=300))
+                    },
+                }
+            )
+        elif path == "/api/personal-profile":
+            self._send_json({"ok": True, "profile": get_database().personal_profile()})
         elif path == "/api/obsidian/vaults":
             settings = load_settings()
             current = _configured_obsidian_vault(settings)
@@ -1861,6 +1960,106 @@ class Handler(BaseHTTPRequestHandler):
                     current["cloud_tts_api_key"] = load_settings().get("cloud_tts_api_key", "")
                 save_settings(current)
                 self._send_json(self._public_settings(current))
+            elif path == "/api/deskbox/connect":
+                raw = json.loads(self._read_body().decode("utf-8"))
+                configured = _normalize_vault_path(raw.get("path"))
+                if configured and configured.is_file():
+                    executable = configured
+                else:
+                    executable = deskbox_bridge.discover_executable(load_settings())
+                if not executable:
+                    raise RuntimeError(
+                        "没有找到 DeskBox.exe。请先在 DeskBox 设置中完成安装，"
+                        "或填写正确的程序路径"
+                    )
+                probe = deskbox_bridge.probe(executable)
+                current = load_settings()
+                current["deskbox_enabled"] = True
+                current["deskbox_exe"] = str(executable)
+                current["deskbox_auto_sync"] = bool(raw.get("auto_sync", True))
+                save_settings(current)
+                pushed = deskbox_push_state(
+                    current,
+                    task_title="桌面智能助手已连接",
+                    current_task="Ta 正在本地待命",
+                    status_text="文字、记忆和桌面小组件已连接",
+                    event_text="Ta 已连接到 DeskBox",
+                )
+                self._send_json(
+                    {
+                        "ok": True,
+                        "state": deskbox_state(current),
+                        "probe": {
+                            "tool_count": probe["tool_count"],
+                            "tools": probe["tools"],
+                        },
+                        "push": pushed,
+                    }
+                )
+            elif path == "/api/deskbox/push":
+                current = load_settings()
+                pushed = deskbox_push_state(
+                    current,
+                    task_title="Ta 正在待命",
+                    current_task="个人智能助手",
+                    status_text="所有数据仍保存在本机",
+                    event_text="手动刷新了一次桌面状态",
+                )
+                self._send_json(
+                    {
+                        "ok": True,
+                        "state": deskbox_state(current),
+                        "push": pushed,
+                    }
+                )
+            elif path == "/api/deskbox/disable":
+                current = load_settings()
+                current["deskbox_enabled"] = False
+                save_settings(current)
+                self._send_json({"ok": True, "state": deskbox_state(current)})
+            elif path == "/api/personal-inbox":
+                raw = json.loads(self._read_body().decode("utf-8"))
+                database = get_database()
+                item = database.add_personal_inbox(
+                    raw.get("content"),
+                    source=raw.get("source") or "manual",
+                    kind=raw.get("kind") or "note",
+                    title=raw.get("title") or "",
+                    category=raw.get("category") or "其他",
+                    importance=raw.get("importance") or 3,
+                    sensitivity=raw.get("sensitivity") or "normal",
+                    metadata=raw.get("metadata") or {},
+                )
+                deskbox_push_async(
+                    load_settings(),
+                    task_title="个人信息等待审阅",
+                    current_task="收件箱增加了一条候选信息",
+                    event_text="个人信息收件箱增加了一条待审阅内容",
+                )
+                self._send_json({"ok": True, "item": item, "stats": database.stats()})
+            elif path == "/api/personal-inbox/accept":
+                raw = json.loads(self._read_body().decode("utf-8"))
+                database = get_database()
+                memory = database.accept_personal_inbox_item(
+                    raw.get("id"),
+                    category=raw.get("category"),
+                    importance=raw.get("importance"),
+                )
+                if not memory:
+                    raise ValueError("收件箱条目不存在或已经处理")
+                get_knowledge_base().sync_memory(memory)
+                deskbox_push_async(
+                    load_settings(),
+                    task_title="个人信息已审阅",
+                    current_task="Ta 学会了一条新的长期记忆",
+                    event_text="个人信息收件箱新增了一条已确认记忆",
+                )
+                self._send_json({"ok": True, "memory": memory, "stats": database.stats()})
+            elif path == "/api/personal-inbox/reject":
+                raw = json.loads(self._read_body().decode("utf-8"))
+                database = get_database()
+                deleted = database.reject_personal_inbox_item(raw.get("id"))
+                self._send_json({"ok": deleted, "stats": database.stats()})
             elif path == "/api/obsidian/connect":
                 raw = json.loads(self._read_body().decode("utf-8"))
                 vault_dir = _normalize_vault_path(raw.get("path"))
@@ -1953,6 +2152,12 @@ class Handler(BaseHTTPRequestHandler):
                     raw.get("importance") or 3,
                 )
                 get_knowledge_base().sync_memory(memory)
+                deskbox_push_async(
+                    load_settings(),
+                    task_title="长期记忆已更新",
+                    current_task="Ta 记住了一条重要信息",
+                    event_text="长期记忆数据库新增一条记录",
+                )
                 self._send_json({"ok": True, "memory": memory})
             elif path == "/api/memories/update":
                 raw = json.loads(self._read_body().decode("utf-8"))
@@ -2123,6 +2328,12 @@ class Handler(BaseHTTPRequestHandler):
                         "",
                     )
                     get_database().store_conversation_turn(last_user_content, content)
+                    deskbox_push_async(
+                        settings,
+                        task_title="刚刚完成一次对话",
+                        current_task="Ta 已生成文字回复",
+                        event_text="完成一次本地文字对话",
+                    )
                     self._stream_json({"type": "done", "content": content})
                 except (BrokenPipeError, ConnectionResetError):
                     return
@@ -2146,6 +2357,12 @@ class Handler(BaseHTTPRequestHandler):
                         "",
                     )
                     get_database().store_conversation_turn(last_user_content, content)
+                    deskbox_push_async(
+                        settings,
+                        task_title="刚刚完成一次对话",
+                        current_task="Ta 已生成文字回复",
+                        event_text="完成一次本地文字对话",
+                    )
                     result = {"ok": True, "content": content}
                     if request_voice or settings.get("voice_enabled"):
                         try:
