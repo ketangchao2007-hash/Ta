@@ -45,7 +45,7 @@
       position: relative;
       z-index: 1;
       display: grid;
-      grid-template-columns: minmax(280px, 360px) 1fr;
+      grid-template-columns: 76px minmax(0, 1fr);
       height: 100vh;
     }
     .login-overlay {
@@ -83,6 +83,13 @@
       margin-top: 8px;
     }
     .app > aside {
+      position: fixed;
+      z-index: 170;
+      inset: 0 auto 0 76px;
+      width: min(520px, calc(100vw - 76px));
+      height: 100vh;
+      transform: translateX(calc(-100% - 80px));
+      transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
       background: rgba(255, 255, 255, 0.78);
       border-right: 1px solid rgba(75, 94, 126, 0.12);
       padding: 22px 20px 28px;
@@ -90,6 +97,121 @@
       backdrop-filter: blur(22px);
       scrollbar-color: rgba(79, 104, 142, 0.28) transparent;
       scrollbar-width: thin;
+    }
+    body.settings-open .app > aside {
+      transform: translateX(0);
+      box-shadow: 24px 0 70px rgba(19, 33, 51, 0.16);
+    }
+    .app-rail {
+      position: relative;
+      z-index: 180;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 14px 8px;
+      border-right: 1px solid rgba(75, 94, 126, 0.12);
+      background: rgba(250, 252, 255, 0.8);
+      backdrop-filter: blur(22px);
+    }
+    .rail-brand {
+      width: 43px;
+      height: 43px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 10px;
+      border-radius: 14px;
+      color: #f7fffd;
+      background:
+        radial-gradient(circle at 30% 20%, rgba(255,255,255,0.32), transparent 25%),
+        linear-gradient(145deg, #326c68, #162f33);
+      box-shadow: 0 10px 24px rgba(35, 91, 85, 0.2);
+      font-family: Georgia, serif;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .rail-button {
+      position: relative;
+      width: 52px;
+      min-height: 52px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 6px 3px;
+      border: 1px solid transparent;
+      border-radius: 13px;
+      color: #66758b;
+      background: transparent;
+      box-shadow: none;
+      font-size: 8px;
+      font-weight: 600;
+      transition: background 150ms ease, color 150ms ease, transform 150ms ease;
+    }
+    .rail-button svg {
+      width: 20px;
+      height: 20px;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .rail-button:hover {
+      color: #284f4c;
+      background: rgba(228, 243, 240, 0.72);
+      transform: translateY(-1px);
+    }
+    .rail-button.active {
+      color: #194b46;
+      border-color: rgba(57, 132, 123, 0.13);
+      background: rgba(220, 242, 238, 0.9);
+    }
+    .rail-spacer { flex: 1; }
+    .settings-backdrop {
+      position: fixed;
+      inset: 0 0 0 76px;
+      z-index: 165;
+      opacity: 0;
+      visibility: hidden;
+      background: rgba(19, 28, 39, 0.2);
+      backdrop-filter: blur(4px);
+      transition: opacity 180ms ease, visibility 180ms ease;
+    }
+    body.settings-open .settings-backdrop {
+      opacity: 1;
+      visibility: visible;
+    }
+    .settings-drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid rgba(75, 94, 126, 0.1);
+    }
+    .settings-drawer-head strong {
+      display: block;
+      color: #26364c;
+      font-size: 17px;
+    }
+    .settings-drawer-head small {
+      display: block;
+      margin-top: 3px;
+      color: #7b899c;
+      font-size: 9px;
+    }
+    .settings-close {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 50%;
+      color: #526176;
+      background: rgba(236, 241, 247, 0.9);
+      box-shadow: none;
+      font-size: 18px;
     }
     .sidebar-brand {
       display: flex;
@@ -899,6 +1021,115 @@
       gap: 8px;
       flex-wrap: wrap;
       justify-content: flex-end;
+    }
+    .main-workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 294px;
+    }
+    .chat-workspace {
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: rgba(247, 249, 252, 0.22);
+    }
+    .companion-sidebar {
+      min-height: 0;
+      overflow: auto;
+      padding: 14px;
+      border-left: 1px solid rgba(75, 94, 126, 0.1);
+      background: rgba(250, 252, 255, 0.58);
+      backdrop-filter: blur(18px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .companion-card {
+      padding: 12px;
+      border: 1px solid rgba(72, 93, 122, 0.1);
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.76);
+      box-shadow: 0 7px 22px rgba(44, 61, 84, 0.04);
+    }
+    .companion-card h2 {
+      margin: 0 0 9px;
+      color: #304158;
+      font-size: 12px;
+      letter-spacing: -0.01em;
+    }
+    .companion-status-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+    .companion-status {
+      padding: 8px;
+      border-radius: 10px;
+      background: rgba(244, 248, 252, 0.78);
+    }
+    .companion-status small,
+    .companion-status strong {
+      display: block;
+    }
+    .companion-status small {
+      color: #8190a4;
+      font-size: 8px;
+    }
+    .companion-status strong {
+      margin-top: 3px;
+      overflow: hidden;
+      color: #33465d;
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .companion-status.good strong { color: #267065; }
+    .companion-status.warn strong { color: #9a6b26; }
+    .companion-caption {
+      margin: 6px 0 0;
+      color: #7b899c;
+      font-size: 9px;
+      line-height: 1.55;
+    }
+    .quick-capture {
+      width: 100%;
+      min-height: 78px;
+      resize: vertical;
+      margin-bottom: 7px;
+    }
+    .companion-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .companion-actions button {
+      width: auto;
+      padding: 7px 9px;
+      border-radius: 8px;
+      box-shadow: none;
+      font-size: 9px;
+    }
+    .companion-memory-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .companion-memory {
+      padding: 8px;
+      border-radius: 9px;
+      color: #516176;
+      background: rgba(246, 249, 252, 0.88);
+      font-size: 9px;
+      line-height: 1.45;
+    }
+    .companion-memory small {
+      display: block;
+      margin-top: 3px;
+      color: #8794a5;
+      font-size: 8px;
     }
     .voice-launch {
       width: auto;
@@ -2493,10 +2724,51 @@
       50% { transform: rotate(180deg) scale(1.05); }
       to { transform: rotate(360deg) scale(0.94); }
     }
+    @media (max-width: 1100px) {
+      .main-workspace { grid-template-columns: 1fr; }
+      .companion-sidebar { display: none; }
+    }
     @media (max-width: 760px) {
-      .app { grid-template-columns: 1fr; height: auto; }
-      .app > aside { border-right: 0; border-bottom: 1px solid var(--line); padding: 18px 15px 24px; }
-      main { height: 80vh; }
+      .app {
+        grid-template-columns: 1fr;
+        height: 100vh;
+        padding-bottom: 64px;
+      }
+      .app-rail {
+        position: fixed;
+        inset: auto 0 0 0;
+        z-index: 190;
+        height: 64px;
+        flex-direction: row;
+        justify-content: space-around;
+        padding: 6px 8px;
+        border: 0;
+        border-top: 1px solid rgba(75, 94, 126, 0.12);
+      }
+      .rail-brand,
+      .rail-spacer {
+        display: none;
+      }
+      .rail-button {
+        width: 44px;
+        min-height: 48px;
+      }
+      .app > aside {
+        inset: 0 0 64px 0;
+        width: 100%;
+        height: auto;
+        transform: translateY(calc(100% + 12px));
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 18px 15px 24px;
+      }
+      body.settings-open .app > aside {
+        transform: translateY(0);
+      }
+      .settings-backdrop {
+        inset: 0 0 64px 0;
+      }
+      main { height: calc(100vh - 64px); }
       .ambient-canvas { opacity: 0.58; }
       .topbar { padding: 11px 14px; }
       .topbar-title span { display: none; }
@@ -2667,7 +2939,44 @@
   </div>
 
   <div class="app">
+    <nav class="app-rail" aria-label="Ta 桌面导航">
+      <div class="rail-brand">Ta</div>
+      <button class="rail-button active" type="button" data-rail-action="chat" aria-label="对话">
+        <svg viewBox="0 0 24 24"><path d="M5 5.5h14v10H9l-4 3v-13Z"></path><path d="M8.5 9h7M8.5 12h4.5"></path></svg>
+        <span>对话</span>
+      </button>
+      <button class="rail-button" type="button" data-panel-target="databaseCard" aria-label="长期记忆">
+        <svg viewBox="0 0 24 24"><path d="M6 4h11a2 2 0 0 1 2 2v14H8a2 2 0 0 1-2-2V4Z"></path><path d="M8.5 8h6M8.5 12h6M8.5 16h4"></path></svg>
+        <span>记忆</span>
+      </button>
+      <button class="rail-button" type="button" data-panel-target="personalInboxCard" aria-label="个人信息收件箱">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"></path><path d="M4 8l8 6 8-6"></path></svg>
+        <span>收件箱</span>
+      </button>
+      <button class="rail-button" type="button" data-panel-target="deskboxCard" aria-label="DeskBox">
+        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 9h8M8 13h8M8 17h4"></path></svg>
+        <span>桌面</span>
+      </button>
+      <button class="rail-button" type="button" data-rail-action="knowledge" aria-label="知识库">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"></circle><circle cx="18" cy="7" r="2.5"></circle><circle cx="18" cy="17" r="2.5"></circle><path d="M8.3 11l7.4-3M8.3 13l7.4 3"></path></svg>
+        <span>知识</span>
+      </button>
+      <button class="rail-button" type="button" data-rail-action="planner" aria-label="日程中心">
+        <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M8 3v4M16 3v4M4 9h16M8 13h2M14 13h2M8 17h2"></path></svg>
+        <span>日程</span>
+      </button>
+      <div class="rail-spacer"></div>
+      <button class="rail-button" id="railSettingsBtn" type="button" aria-label="设置中心">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18"></path></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+    <div class="settings-backdrop" id="settingsBackdrop"></div>
     <aside>
+      <div class="settings-drawer-head">
+        <div><strong>设置中心</strong><small>基础配置、语音、知识库和高级功能</small></div>
+        <button class="settings-close" id="settingsCloseBtn" type="button" aria-label="关闭设置">×</button>
+      </div>
       <header class="sidebar-brand">
         <div class="brand-lockup">
           <div class="brand-mark">Ta</div>
@@ -3061,23 +3370,65 @@
 
     <main>
       <div class="topbar">
-        <div class="topbar-title"><b>Ta</b><span>文字与声音，都留在本机</span><span class="local-badge">LOCAL ONLY</span></div>
+        <div class="topbar-title"><b>Ta 工作台</b><span>对话、记忆与桌面状态融为一体</span><span class="local-badge">LOCAL ONLY</span></div>
         <div class="topbar-actions">
           <button class="voice-launch planner-launch" id="plannerOpenBtn" type="button">日程中心</button>
           <button class="voice-launch knowledge-launch" id="knowledgeOpenBtn" type="button">知识图谱</button>
           <button class="voice-launch" id="voiceChatBtn" type="button">语音对话</button>
         </div>
       </div>
-      <div class="chat" id="chat">
-        <div class="empty">
-          <div class="empty-mark"><span></span><span></span><span></span></div>
-          <b>从一个熟悉的语气开始</b>
-          <p>导入聊天记录、连接 AI 接口，然后在左侧配置助手提示的下一步继续。</p>
-        </div>
-      </div>
-      <div class="composer">
-        <textarea id="input" aria-label="聊天内容" placeholder="说点什么…"></textarea>
-        <button id="sendBtn">发送</button>
+      <div class="main-workspace">
+        <section class="chat-workspace">
+          <div class="chat" id="chat">
+            <div class="empty">
+              <div class="empty-mark"><span></span><span></span><span></span></div>
+              <b>Ta 已经在这里</b>
+              <p>直接开始对话。需要更贴合你时，可以在右侧告诉我一件值得记住的事，或打开设置完成一次性配置。</p>
+              <button class="secondary" id="emptySettingsBtn" type="button" style="width:auto;margin-top:12px;">打开精简设置</button>
+            </div>
+          </div>
+          <div class="composer">
+            <textarea id="input" aria-label="聊天内容" placeholder="说点什么…"></textarea>
+            <button id="sendBtn">发送</button>
+          </div>
+        </section>
+        <aside class="companion-sidebar" aria-label="Ta 陪伴状态">
+          <section class="companion-card">
+            <h2>今日陪伴</h2>
+            <div class="companion-status-grid">
+              <div class="companion-status"><small>AI 对话</small><strong id="dockAiState">待配置</strong></div>
+              <div class="companion-status"><small>长期记忆</small><strong id="dockMemoryCount">0 条</strong></div>
+              <div class="companion-status"><small>待审信息</small><strong id="dockInboxCount">0 条</strong></div>
+              <div class="companion-status"><small>DeskBox</small><strong id="dockDeskboxState">检测中</strong></div>
+            </div>
+            <p class="companion-caption" id="dockProfileSummary">Ta 会根据你确认的信息逐步形成个人画像。</p>
+          </section>
+          <section class="companion-card">
+            <h2>快速记住</h2>
+            <textarea class="quick-capture" id="quickCaptureInput" placeholder="例如：我更喜欢简洁直接的回答；周日晚上整理下周计划。"></textarea>
+            <div class="companion-actions">
+              <button id="quickCaptureBtn" type="button">放入收件箱</button>
+              <button class="secondary" id="dockInboxBtn" type="button">审阅收件箱</button>
+            </div>
+            <p class="companion-caption" id="quickCaptureStatus">信息会先等待你确认，不会直接训练模型。</p>
+          </section>
+          <section class="companion-card">
+            <h2>最近记住</h2>
+            <div class="companion-memory-list" id="dockRecentMemories"></div>
+            <div class="companion-actions" style="margin-top:8px;">
+              <button class="secondary" id="dockMemoryBtn" type="button">管理记忆</button>
+              <button class="secondary" id="dockDeskboxBtn" type="button">桌面卡片</button>
+            </div>
+          </section>
+          <section class="companion-card">
+            <h2>快捷入口</h2>
+            <div class="companion-actions">
+              <button class="secondary" id="dockKnowledgeBtn" type="button">知识库</button>
+              <button class="secondary" id="dockPlannerBtn" type="button">今日安排</button>
+              <button class="secondary" id="dockSettingsBtn" type="button">设置中心</button>
+            </div>
+          </section>
+        </aside>
       </div>
     </main>
   </div>
@@ -4134,10 +4485,13 @@
         $("dbMemories").textContent = String(stats.memory_count ?? 0);
         $("dbNotes").textContent = String(stats.note_count ?? 0);
         $("dbSize").textContent = formatBytes(stats.size);
+        $("dockMemoryCount").textContent = `${stats.memory_count ?? 0} 条`;
+        $("dockInboxCount").textContent = `${stats.inbox_pending ?? 0} 条`;
         renderMemoryCandidates(memoryData.candidates || []);
         const list = $("memoryList");
         list.innerHTML = "";
         const memories = memoryData.memories || [];
+        updateCompanionMemories(memories);
         if (!memories.length) {
           const empty = document.createElement("div");
           empty.className = "memory-empty";
@@ -4209,6 +4563,8 @@
         $("personalProfileSummary").textContent =
           profile.summary || "Ta 尚未形成个人画像。";
         $("personalProfileSummary").className = "deskbox-state ok";
+        $("dockProfileSummary").textContent =
+          profile.summary || "Ta 会根据你确认的信息逐步形成个人画像。";
         $("personalInboxStatus").textContent = pending
           ? `有 ${pending} 条个人信息等待你确认`
           : "收件箱为空；新信息不会未经确认进入长期记忆";
@@ -4373,12 +4729,18 @@
       if (!state?.installed) {
         status.textContent = "没有自动找到 DeskBox。请填写 DeskBox.exe 路径，或先安装 DeskBox 1.6+。";
         status.className = "deskbox-state err";
+        $("dockDeskboxState").textContent = "未安装";
+        $("dockDeskboxState").parentElement.className = "companion-status warn";
       } else if (state.enabled) {
         status.textContent = `已连接：${path} · Agent HUD 状态卡片已启用`;
         status.className = "deskbox-state ok";
+        $("dockDeskboxState").textContent = "已连接";
+        $("dockDeskboxState").parentElement.className = "companion-status good";
       } else {
         status.textContent = `已检测到 DeskBox：${path}。点击连接后才会创建状态卡片。`;
         status.className = "deskbox-state";
+        $("dockDeskboxState").textContent = "待连接";
+        $("dockDeskboxState").parentElement.className = "companion-status warn";
       }
     }
 
@@ -4458,6 +4820,76 @@
       } catch (err) {
         $("deskboxStatus").textContent = `断开失败：${err.message}`;
         $("deskboxStatus").className = "deskbox-state err";
+      }
+    }
+
+    function setRailActive(action) {
+      document.querySelectorAll(".rail-button").forEach((button) => {
+        const active = button.dataset.railAction === action
+          || button.dataset.panelTarget === action
+          || (action === "settings" && button.id === "railSettingsBtn");
+        button.classList.toggle("active", active);
+      });
+    }
+
+    function openSettingsPanel(targetId = "") {
+      document.body.classList.add("settings-open");
+      setRailActive(targetId || "settings");
+      if (targetId) {
+        window.setTimeout(() => {
+          const target = document.getElementById(targetId);
+          target?.scrollIntoView({
+            behavior: prefersReducedMotion ? "auto" : "smooth",
+            block: "start",
+          });
+        }, 180);
+      }
+    }
+
+    function closeSettingsPanel() {
+      document.body.classList.remove("settings-open");
+      setRailActive("chat");
+    }
+
+    function updateCompanionMemories(memories) {
+      const list = $("dockRecentMemories");
+      if (!list) return;
+      list.innerHTML = "";
+      if (!memories.length) {
+        const empty = document.createElement("div");
+        empty.className = "companion-memory";
+        empty.textContent = "还没有已确认的个人信息";
+        list.appendChild(empty);
+        return;
+      }
+      memories.slice(0, 3).forEach((memory) => {
+        const item = document.createElement("div");
+        item.className = "companion-memory";
+        item.textContent = memory.content;
+        const meta = document.createElement("small");
+        meta.textContent = `${memory.category} · 重要度 ${memory.importance}`;
+        item.appendChild(meta);
+        list.appendChild(item);
+      });
+    }
+
+    async function quickCaptureMemory() {
+      const content = $("quickCaptureInput").value.trim();
+      if (!content) {
+        $("quickCaptureInput").focus();
+        return;
+      }
+      $("quickCaptureBtn").disabled = true;
+      $("quickCaptureStatus").textContent = "正在放入个人信息收件箱…";
+      try {
+        await addPersonalInboxItem(content, "manual", "quick-capture", "快速记录");
+        $("quickCaptureInput").value = "";
+        await loadPersonalInbox();
+        $("quickCaptureStatus").textContent = "已放入收件箱，确认后才会进入长期记忆";
+      } catch (err) {
+        $("quickCaptureStatus").textContent = `保存失败：${err.message}`;
+      } finally {
+        $("quickCaptureBtn").disabled = false;
       }
     }
 
@@ -6171,6 +6603,9 @@
       const data = await res.json();
       const s = data.settings || {};
       appSettings = s;
+      const aiReady = Boolean(s.has_api_key && s.api_base && s.model);
+      $("dockAiState").textContent = aiReady ? "已连接" : "待配置";
+      $("dockAiState").parentElement.className = `companion-status ${aiReady ? "good" : "warn"}`;
       $("apiBase").value = s.api_base || "";
       $("model").value = s.model || "";
       $("personaName").value = s.persona_name || "她";
@@ -7029,6 +7464,46 @@
     $("deskboxConnectBtn").addEventListener("click", connectDeskbox);
     $("deskboxPushBtn").addEventListener("click", pushDeskboxStatus);
     $("deskboxDisableBtn").addEventListener("click", disableDeskbox);
+    document.querySelectorAll(".rail-button[data-rail-action]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const action = button.dataset.railAction;
+        setRailActive(action);
+        if (action === "chat") {
+          closeSettingsPanel();
+        } else if (action === "knowledge") {
+          closeSettingsPanel();
+          openKnowledgeGraph();
+        } else if (action === "planner") {
+          closeSettingsPanel();
+          openPlanner();
+        }
+      });
+    });
+    document.querySelectorAll(".rail-button[data-panel-target]").forEach((button) => {
+      button.addEventListener("click", () => openSettingsPanel(button.dataset.panelTarget));
+    });
+    $("railSettingsBtn").addEventListener("click", () => openSettingsPanel());
+    $("settingsCloseBtn").addEventListener("click", closeSettingsPanel);
+    $("settingsBackdrop").addEventListener("click", closeSettingsPanel);
+    $("emptySettingsBtn").addEventListener("click", () => openSettingsPanel());
+    $("dockSettingsBtn").addEventListener("click", () => openSettingsPanel());
+    $("dockInboxBtn").addEventListener("click", () => openSettingsPanel("personalInboxCard"));
+    $("dockMemoryBtn").addEventListener("click", () => openSettingsPanel("databaseCard"));
+    $("dockDeskboxBtn").addEventListener("click", () => openSettingsPanel("deskboxCard"));
+    $("dockKnowledgeBtn").addEventListener("click", () => {
+      closeSettingsPanel();
+      openKnowledgeGraph();
+    });
+    $("dockPlannerBtn").addEventListener("click", () => {
+      closeSettingsPanel();
+      openPlanner();
+    });
+    $("quickCaptureBtn").addEventListener("click", quickCaptureMemory);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && document.body.classList.contains("settings-open")) {
+        closeSettingsPanel();
+      }
+    });
     $("knowledgeGraph").addEventListener("pointerdown", (event) => {
       const canvas = $("knowledgeGraph");
       canvas.setPointerCapture?.(event.pointerId);
