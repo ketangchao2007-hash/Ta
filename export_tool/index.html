@@ -307,8 +307,13 @@
           $("stateStatus").className = "status";
         } else if (s.keys_match_source === false) {
           const changed = Number(s.salt_mismatch_count || 0) + Number(s.missing_key_count || 0);
-          $("stateStatus").textContent = `${changed} 个数据库的密钥已变化，请重新提取`;
-          $("stateStatus").className = "status warn";
+          if (s.critical_key_issue) {
+            $("stateStatus").textContent = `${changed} 个核心数据库的密钥已变化，请重新提取`;
+            $("stateStatus").className = "status warn";
+          } else {
+            $("stateStatus").textContent = `聊天数据库密钥正常；${changed} 个辅助数据库没有密钥，不影响导出`;
+            $("stateStatus").className = "status ok";
+          }
         } else {
           $("stateStatus").textContent = `已保存 ${s.key_count} 个数据库密钥`;
           $("stateStatus").className = "status ok";

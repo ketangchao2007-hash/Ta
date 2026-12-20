@@ -45,11 +45,24 @@ def _inspect_key_coverage(db_dir):
         keys = {}
     missing = []
     mismatched = []
+    critical_missing = []
+    critical_mismatched = []
+
+    def is_core(relative_path):
+        normalized = relative_path.replace("\\", "/")
+        return normalized == "contact/contact.db" or (
+            normalized.startswith("message/message_")
+            and normalized.endswith(".db")
+            and normalized.split("message_", 1)[1][:-3].isdigit()
+        )
+
     for path in database_paths:
         rel = path.relative_to(root).as_posix()
         info = wt._get_key_info(keys, rel)
         if not info or not info.get("salt"):
             missing.append(rel)
+            if is_core(rel):
+                critical_missing.append(rel)
             continue
         try:
             with path.open("rb") as handle:
@@ -58,13 +71,18 @@ def _inspect_key_coverage(db_dir):
             continue
         if current_salt != info["salt"]:
             mismatched.append(rel)
+            if is_core(rel):
+                critical_mismatched.append(rel)
     return {
         "database_count": len(database_paths),
         "missing_key_count": len(missing),
         "salt_mismatch_count": len(mismatched),
         "missing_key_databases": missing,
         "salt_mismatch_databases": mismatched,
-        "needs_refresh": bool(missing or mismatched),
+        "critical_missing_key_count": len(critical_missing),
+        "critical_salt_mismatch_count": len(critical_mismatched),
+        "critical_issue": bool(critical_missing or critical_mismatched),
+        "needs_refresh": bool(critical_missing or mismatched),
     }
 
 
@@ -118,12 +136,13 @@ def collect_db_dir_state():
         ),
         "missing_key_count": key_coverage.get("missing_key_count", 0),
         "salt_mismatch_count": key_coverage.get("salt_mismatch_count", 0),
+        "critical_key_issue": bool(key_coverage.get("critical_issue")),
         "needs_sync": bool(
             db_dir
             and (
                 not sync_state.get("synced_at")
                 or source_mtime > float(sync_state.get("source_mtime") or 0)
-                or key_coverage.get("needs_refresh")
+                or key_coverage.get("critical_issue")
             )
         ),
     }
