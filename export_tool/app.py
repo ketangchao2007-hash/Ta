@@ -52,6 +52,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 self._serve_index()
+            elif path == "/api/health":
+                self._send_json(
+                    {
+                        "ok": True,
+                        "app": "ta-wechat-export",
+                        "base_dir": str(BASE_DIR),
+                        "pid": os.getpid(),
+                        "instance_id": os.environ.get("TA_EXPORT_INSTANCE_ID", ""),
+                    }
+                )
             elif path == "/api/state":
                 with exporter.DATA_LOCK:
                     state = exporter.collect_db_dir_state()
