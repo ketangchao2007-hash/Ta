@@ -538,6 +538,12 @@ def export_chat(username):
     }
 
 
+def load_chat(username):
+    """Return one conversation's normalized messages without writing a file."""
+    result, _contact, _is_chatroom = _build_chat_export(username)
+    return result
+
+
 def export_all_chats():
     """Export every conversation into one ZIP, one JSON per chat."""
     if not (DECRYPTED_DIR / "message").exists():
