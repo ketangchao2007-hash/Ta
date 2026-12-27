@@ -1,4 +1,5 @@
 import hashlib
+import html
 import json
 import re
 import shutil
@@ -409,12 +410,12 @@ def _media_account_root():
     return path.parent if path.name.lower() == "db_storage" else path
 
 
-def _find_image_file(account_root, username, local_md5, month):
+def _find_image_file(account_root, username, local_md5, month, suffixes=None):
     if account_root is None or not local_md5 or not month:
         return None
     chat_hash = hashlib.md5(username.encode("utf-8")).hexdigest()
     image_dir = Path(account_root) / "msg" / "attach" / chat_hash / month / "Img"
-    for suffix in ("_h.dat", ".dat", "_t.dat"):
+    for suffix in (suffixes or ("_h.dat", ".dat", "_t.dat")):
         candidate = image_dir / f"{local_md5}{suffix}"
         if candidate.is_file():
             return candidate
@@ -480,22 +481,16 @@ def _prepare_exported_image(username, message, account_root, relative_dir):
     if not isinstance(media, dict) or media.get("kind") != "image":
         return None
     local_md5 = str(media.get("local_md5") or media.get("original_md5") or "")
-    image_path = _find_image_file(
-        account_root,
-        username,
-        local_md5,
-        str(message.get("timestamp") or "")[:7],
-    )
-    if image_path is None:
-        media["cached"] = False
-        return None
     try:
-        data, extension = image_decoder.decode_dat(
-            image_path,
-            account_root,
-            IMAGE_KEY_FILE,
+        data, extension, image_meta = load_image(
+            username,
+            message,
+            account_root=account_root,
+            with_meta=True,
         )
-    except image_decoder.ImageDecodeError as exc:
+    except (FileNotFoundError, image_decoder.ImageDecodeError) as exc:
+        if isinstance(exc, FileNotFoundError):
+            media["cached"] = False
         media["error"] = str(exc)
         return None
     stamp = re.sub(r"[^0-9]", "", str(message.get("timestamp") or ""))[:14] or "image"
@@ -506,6 +501,7 @@ def _prepare_exported_image(username, message, account_root, relative_dir):
             "file": f"{relative_dir}/{file_name}" if relative_dir else file_name,
             "format": extension.lstrip("."),
             "size_bytes": len(data),
+            **image_meta,
         }
     )
     media.pop("error", None)
@@ -541,6 +537,267 @@ def _message_type_info(local_type):
         base_type,
         ("other", "其他消息", f"[其他消息:{base_type}]"),
     )
+
+
+def _strip_cdata(value):
+    return re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", value or "", flags=re.S)
+
+
+def _unescape_xml(value):
+    return html.unescape(_strip_cdata(value)).strip()
+
+
+def _tag_value(xml_text, tag):
+    match = re.search(
+        rf"<{re.escape(tag)}(?:\s[^>]*)?>(.*?)</{re.escape(tag)}>",
+        xml_text or "",
+        flags=re.S | re.I,
+    )
+    return _unescape_xml(match.group(1)) if match else ""
+
+
+def _attr_value(text, name):
+    match = re.search(rf'\b{re.escape(name)}="([^"]*)"', text or "", flags=re.I)
+    return _unescape_xml(match.group(1)) if match else ""
+
+
+def _xml_payload(text):
+    start = (text or "").find("<")
+    return text[start:] if start >= 0 else text or ""
+
+
+def _compact_plain(value, limit=500):
+    plain = re.sub(r"<[^>]+>", " ", value or "")
+    plain = re.sub(r"\s+", " ", html.unescape(_strip_cdata(plain))).strip()
+    return plain[:limit] + ("…" if len(plain) > limit else "")
+
+
+def _summarize_refer_content(refer_type, raw_content):
+    content = raw_content or ""
+    text_type = str(refer_type or "0")
+    if text_type == "1":
+        return _compact_plain(content, 500) or "[文本]"
+    if text_type == "3":
+        return "[图片]"
+    if text_type == "34":
+        length_match = re.search(r'\bvoicelength="(\d+)"', content)
+        seconds = max(1, round(int(length_match.group(1)) / 1000)) if length_match else 0
+        return f"[语音] {seconds}秒" if seconds else "[语音]"
+    if text_type == "43":
+        return "[视频]"
+    if text_type == "47":
+        return "[表情]"
+    if text_type == "48":
+        label = _attr_value(content, "label") or _attr_value(content, "poiname")
+        return f"[位置] {label}".strip()
+    if text_type == "42":
+        name = _attr_value(content, "nickname")
+        return f"[名片] {name}".strip()
+    if text_type == "49":
+        return _summarize_appmsg(content)
+    return {
+        "0": "[消息]",
+        "2": "[应用消息]",
+        "5": "[链接]",
+        "6": "[文件]",
+        "8": "[表情]",
+        "33": "[小程序]",
+        "53": "[小程序]",
+        "62": "[视频号]",
+    }.get(text_type, _compact_plain(content, 300) or f"[消息类型:{text_type}]")
+
+
+def _parse_app_message(xml_text):
+    xml_text = _xml_payload(xml_text)
+    app_block = _tag_value(xml_text, "appmsg") or xml_text
+    subtype = _tag_value(app_block, "type") or ""
+    title = _tag_value(app_block, "title")
+    description = _tag_value(app_block, "des") or _tag_value(app_block, "desc")
+
+    refer_block = _tag_value(app_block, "refermsg")
+    if subtype == "57" or refer_block:
+        refer_type = _tag_value(refer_block, "type") or "0"
+        refer_sender = _tag_value(refer_block, "displayname") or _tag_value(refer_block, "chatusr")
+        refer_raw = _tag_value(refer_block, "content")
+        refer_summary = _summarize_refer_content(refer_type, refer_raw)
+        reply = title or description or "[回复]"
+        quote = {
+            "sender": refer_sender or "未知",
+            "username": _tag_value(refer_block, "chatusr"),
+            "type": refer_type,
+            "content": refer_summary if refer_type != "1" else refer_raw,
+            "summary": refer_summary,
+            "reply": reply,
+            "timestamp": _fmt_time(_tag_value(refer_block, "createtime"))
+            if _tag_value(refer_block, "createtime").isdigit()
+            else _tag_value(refer_block, "createtime"),
+        }
+        return {
+            "kind": "quote",
+            "subtype": subtype or "57",
+            "title": title,
+            "reply": reply,
+            "quote": quote,
+            "summary": f"回复 {quote['sender']}：{quote['summary']}\n{reply}",
+        }
+
+    record_block = _tag_value(app_block, "recorditem")
+    if subtype == "19" or record_block:
+        record = _parse_recordinfo(record_block)
+        record_title = record.get("title") or title or "聊天记录"
+        record["title"] = record_title
+        if not record.get("desc"):
+            record["desc"] = description
+        return {
+            "kind": "forward",
+            "subtype": subtype or "19",
+            "title": record_title,
+            "desc": record.get("desc") or description,
+            "count": len(record.get("messages") or []),
+            "messages": record.get("messages") or [],
+            "summary": f"[聊天记录] {record_title}（{len(record.get('messages') or [])}条）",
+        }
+
+    label_map = {
+        "5": ("链接", "[链接]"),
+        "6": ("文件", "[文件]"),
+        "33": ("小程序", "[小程序]"),
+        "53": ("小程序", "[小程序]"),
+        "62": ("视频号", "[视频号]"),
+        "3": ("音乐", "[音乐]"),
+        "4": ("视频", "[视频]"),
+    }
+    label, prefix = label_map.get(subtype, ("应用消息", "[应用消息]"))
+    summary = f"{prefix} {title}".strip() if title else prefix
+    if description and not title:
+        summary += f" {_compact_plain(description, 160)}"
+    return {
+        "kind": "app",
+        "subtype": subtype,
+        "title": title,
+        "desc": description,
+        "type_label": label,
+        "summary": summary,
+    }
+
+
+def _summarize_appmsg(xml_text):
+    try:
+        parsed = _parse_app_message(xml_text)
+    except Exception:  # noqa: BLE001
+        return _compact_plain(xml_text, 300) or "[应用消息]"
+    return parsed.get("summary") or f"[{parsed.get('type_label') or '应用消息'}]"
+
+
+def _parse_record_item(datatype, attrs, body, depth):
+    sender = _tag_value(body, "sourcename") or "未知"
+    message_time = _tag_value(body, "sourcetime")
+    data_id = _attr_value(attrs, "dataid")
+    data_desc = _tag_value(body, "datadesc") or _tag_value(body, "desc")
+    data_title = _tag_value(body, "datatitle")
+    data_fmt = _tag_value(body, "datafmt")
+    data_size = _tag_value(body, "datasize") or _tag_value(body, "filesize")
+    full_md5 = _tag_value(body, "fullmd5")
+
+    type_name = "other"
+    type_label = "其他"
+    content = data_desc or data_title
+    nested_record = None
+
+    if datatype == "1":
+        type_name, type_label = "text", "文本"
+        content = data_desc
+    elif datatype == "2":
+        type_name, type_label = "image", "图片"
+        content = data_desc or "[图片]"
+    elif datatype == "3":
+        type_name, type_label = "voice", "语音"
+        duration = _tag_value(body, "duration")
+        seconds = max(1, round(int(duration) / 1000)) if duration.isdigit() else 0
+        content = f"[语音] {seconds}秒" if seconds else "[语音]"
+    elif datatype == "4":
+        type_name, type_label = "video", "视频"
+        content = data_desc or "[视频]"
+    elif datatype == "5":
+        type_name, type_label = "link", "链接"
+        link = _tag_value(body, "link")
+        content = " · ".join(part for part in (data_title or "[链接]", data_desc, link) if part)
+    elif datatype == "8":
+        type_name, type_label = "file", "文件"
+        size_note = f"（{int(data_size):,} 字节）" if data_size.isdigit() else ""
+        format_note = f" · {data_fmt}" if data_fmt else ""
+        content = f"[文件] {data_title or '未命名文件'}{size_note}{format_note}"
+    elif datatype in ("17", "21"):
+        type_name, type_label = "record", "聊天记录"
+        nested_xml = _tag_value(body, "recordxml") or body
+        nested_record = _parse_recordinfo(nested_xml, depth + 1)
+        nested_title = nested_record.get("title") or data_title or "聊天记录"
+        nested_messages = nested_record.get("messages") or []
+        if nested_messages:
+            content = f"[聊天记录] {nested_title}（{len(nested_messages)}条）"
+        else:
+            nested_summary = nested_record.get("desc") or data_desc
+            content = f"[聊天记录] {nested_title}"
+            if nested_summary:
+                content += f"：{nested_summary}"
+    elif datatype == "19":
+        type_name, type_label = "miniapp", "小程序"
+        content = f"[小程序] {data_title or data_desc or '小程序'}"
+    elif datatype == "22":
+        type_name, type_label = "channels", "视频号"
+        content = f"[视频号] {data_title or ''} {data_desc or ''}".strip()
+    elif datatype in ("29", "32"):
+        type_name, type_label = "music", "音乐"
+        content = f"[音乐] {data_title or ''} - {data_desc or ''}".strip(" -")
+    elif datatype == "37":
+        type_name, type_label = "emoji", "表情"
+        emoji_md5 = _tag_value(body, "md5")
+        content = f"[表情]{' ' + emoji_md5 if emoji_md5 else ''}"
+    else:
+        content = data_desc or data_title or f"[消息类型:{datatype}]"
+
+    item = {
+        "sender": sender,
+        "timestamp": message_time,
+        "type": type_name,
+        "type_label": type_label,
+        "content": _compact_plain(content, 1200),
+        "data_id": data_id,
+    }
+    if full_md5:
+        item["md5"] = full_md5
+    if nested_record is not None:
+        item["record"] = nested_record
+    return item
+
+
+def _parse_recordinfo(text, depth=0):
+    root = _unescape_xml(text)
+    start = root.lower().find("<recordinfo")
+    if start >= 0:
+        root = root[start:]
+    title = _tag_value(root, "title")
+    desc = _tag_value(root, "desc") or _tag_value(root, "info")
+    messages = []
+    if depth < 4:
+        for match in re.finditer(r"<dataitem\b([^>]*)>(.*?)</dataitem>", root, flags=re.S | re.I):
+            attrs, body = match.groups()
+            datatype = _attr_value(attrs, "datatype") or "0"
+            try:
+                messages.append(_parse_record_item(datatype, attrs, body, depth))
+            except Exception:  # noqa: BLE001
+                fallback = _compact_plain(body, 500) or f"[消息类型:{datatype}]"
+                messages.append(
+                    {
+                        "sender": _tag_value(body, "sourcename") or "未知",
+                        "timestamp": _tag_value(body, "sourcetime"),
+                        "type": "other",
+                        "type_label": "其他",
+                        "content": fallback,
+                        "data_id": _attr_value(attrs, "dataid"),
+                    }
+                )
+    return {"title": title, "desc": desc, "messages": messages}
 
 
 def _build_chat_export(username, contacts=None, account_root=None):
@@ -594,6 +851,7 @@ def _build_chat_export(username, contacts=None, account_root=None):
 
             timestamp = _fmt_time(row["create_time"])
             image_media = None
+            app_info = None
             if base_type == 3:
                 image_media = _image_metadata_from_row(
                     row,
@@ -602,19 +860,44 @@ def _build_chat_export(username, contacts=None, account_root=None):
                     username,
                     timestamp,
                 )
+            elif base_type == 49:
+                raw = row["message_content"] if "message_content" in columns else None
+                if raw is None and "compress_content" in columns:
+                    raw = row["compress_content"]
+                app_xml = _decode_text(_decompress(raw)) if raw is not None else ""
+                try:
+                    app_info = _parse_app_message(app_xml)
+                except Exception:  # noqa: BLE001
+                    app_info = None
+                if app_info is not None:
+                    app_kind = app_info.get("kind")
+                    if app_kind == "quote":
+                        message_type = "quote"
+                        type_label = "引用消息"
+                        content = app_info.get("summary") or "[引用消息]"
+                    elif app_kind == "forward":
+                        message_type = "forward"
+                        type_label = "聊天记录"
+                        content = app_info.get("summary") or "[聊天记录]"
+                    else:
+                        message_type = "app"
+                        type_label = app_info.get("type_label") or "应用消息"
+                        content = app_info.get("summary") or placeholder
 
             sender_id = row["real_sender_id"] if "real_sender_id" in columns else None
             sender_username = rowid_to_name.get(sender_id, "")
             is_self = sender_id == self_rowid
 
             prefix_match = re.match(r"^([^\s:]+):\n", content) if base_type == 1 else None
-            if (
-                is_chatroom
-                and prefix_match
-                and prefix_match.group(1).startswith("wxid_")
-            ):
-                sender_username = prefix_match.group(1)
-                content = content[prefix_match.end():]
+            if is_chatroom and prefix_match:
+                prefix_username = prefix_match.group(1)
+                if (
+                    prefix_username.startswith("wxid_")
+                    or prefix_username == sender_username
+                    or prefix_username in rowid_to_name.values()
+                ):
+                    sender_username = prefix_username
+                    content = content[prefix_match.end():]
 
             if message_type == "system":
                 sender = "系统"
@@ -638,6 +921,17 @@ def _build_chat_export(username, contacts=None, account_root=None):
             }
             if image_media is not None:
                 entry["media"] = image_media
+            if app_info is not None:
+                entry["app_subtype"] = str(app_info.get("subtype") or "")
+                if app_info.get("kind") == "quote":
+                    entry["quote"] = app_info.get("quote") or {}
+                elif app_info.get("kind") == "forward":
+                    entry["forward"] = {
+                        "title": app_info.get("title") or "聊天记录",
+                        "desc": app_info.get("desc") or "",
+                        "count": int(app_info.get("count") or 0),
+                        "messages": app_info.get("messages") or [],
+                    }
             messages.append(entry)
             type_counts[message_type] += 1
         conn.close()
@@ -707,22 +1001,80 @@ def load_chat(username):
     return result
 
 
-def load_image(username, message, account_root=None):
-    """Decode one image message into its original image bytes and extension."""
+_VIEWABLE_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
+
+
+def load_image(username, message, account_root=None, with_meta=False):
+    """Decode one image message, falling back to its JPEG thumbnail when needed."""
     media = message.get("media") if isinstance(message, dict) else None
     if not isinstance(media, dict) or media.get("kind") != "image":
         raise RuntimeError("这条消息不是图片")
     local_md5 = str(media.get("local_md5") or media.get("original_md5") or "")
     account_root = account_root if account_root is not None else _media_account_root()
+    month = str(message.get("timestamp") or "")[:7]
     image_path = _find_image_file(
         account_root,
         username,
         local_md5,
-        str(message.get("timestamp") or "")[:7],
+        month,
     )
     if image_path is None:
         raise FileNotFoundError("本机没有这张图片的缓存文件")
-    return image_decoder.decode_dat(image_path, account_root, IMAGE_KEY_FILE)
+    primary_data = None
+    primary_extension = ""
+    primary_error = None
+    if image_path is not None:
+        try:
+            primary_data, primary_extension = image_decoder.decode_dat(
+                image_path,
+                account_root,
+                IMAGE_KEY_FILE,
+            )
+        except image_decoder.ImageDecodeError as exc:
+            primary_error = exc
+    if primary_data is not None and primary_extension.lower() in _VIEWABLE_IMAGE_EXTENSIONS:
+        if with_meta:
+            return primary_data, primary_extension, {
+                "variant": "thumbnail" if image_path.name.endswith("_t.dat") else "original",
+                "original_format": primary_extension.lstrip("."),
+            }
+        return primary_data, primary_extension
+
+    thumbnail_path = _find_image_file(
+        account_root,
+        username,
+        local_md5,
+        month,
+        suffixes=("_t.dat",),
+    )
+    if thumbnail_path is not None and thumbnail_path != image_path:
+        try:
+            thumb_data, thumb_extension = image_decoder.decode_dat(
+                thumbnail_path,
+                account_root,
+                IMAGE_KEY_FILE,
+            )
+        except image_decoder.ImageDecodeError:
+            thumb_data, thumb_extension = None, ""
+        if thumb_data is not None and thumb_extension.lower() in _VIEWABLE_IMAGE_EXTENSIONS:
+            if with_meta:
+                return thumb_data, thumb_extension, {
+                    "variant": "thumbnail",
+                    "original_format": (primary_extension or ".bin").lstrip("."),
+                    "fallback": True,
+                }
+            return thumb_data, thumb_extension
+
+    if primary_data is not None:
+        if with_meta:
+            return primary_data, primary_extension, {
+                "variant": "thumbnail" if image_path.name.endswith("_t.dat") else "original",
+                "original_format": primary_extension.lstrip("."),
+            }
+        return primary_data, primary_extension
+    if primary_error is not None:
+        raise primary_error
+    raise image_decoder.ImageDecodeError("无法解码该图片")
 
 
 def export_all_chats():

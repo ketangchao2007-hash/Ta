@@ -553,6 +553,36 @@ class WeChatDesktopApp:
         )
         self.message_text.tag_configure("notice", foreground=WARN, font=("Microsoft YaHei UI", 9))
         self.message_text.tag_configure(
+            "quote_header",
+            foreground=BLUE,
+            font=("Microsoft YaHei UI", 9, "bold"),
+        )
+        self.message_text.tag_configure(
+            "quote_body",
+            foreground=MUTED,
+            font=("Microsoft YaHei UI", 9),
+        )
+        self.message_text.tag_configure(
+            "forward_title",
+            foreground=ACCENT,
+            font=("Microsoft YaHei UI", 9, "bold"),
+        )
+        self.message_text.tag_configure(
+            "forward_header",
+            foreground=BLUE,
+            font=("Microsoft YaHei UI", 9, "bold"),
+        )
+        self.message_text.tag_configure(
+            "forward_body",
+            foreground=TEXT,
+            font=("Microsoft YaHei UI", 9),
+        )
+        self.message_text.tag_configure(
+            "forward_notice",
+            foreground=WARN,
+            font=("Microsoft YaHei UI", 8),
+        )
+        self.message_text.tag_configure(
             "image_link",
             foreground=ACCENT,
             font=("Microsoft YaHei UI", 8, "underline"),
@@ -878,6 +908,12 @@ class WeChatDesktopApp:
                 "time",
             )
             content = str(message.get("content") or "")
+            if message_type == "quote":
+                self._insert_quote_message(message, content)
+                continue
+            if message_type == "forward":
+                self._insert_forward_message(message)
+                continue
             image_bytes = message.get("_preview_image_bytes")
             if message_type == "image" and image_bytes:
                 extension = str(message.get("_preview_image_ext") or ".jpg")
@@ -929,6 +965,67 @@ class WeChatDesktopApp:
         self.message_text.configure(state="disabled")
         self.message_text.see("end")
         _ = meta
+
+    def _insert_quote_message(self, message: dict, fallback_content: str) -> None:
+        quote = message.get("quote") if isinstance(message.get("quote"), dict) else {}
+        reply = str(quote.get("reply") or fallback_content or "[回复]")
+        sender = str(quote.get("sender") or "未知")
+        quote_time = str(quote.get("timestamp") or "")
+        summary = str(quote.get("summary") or quote.get("content") or "[消息]")
+        self.message_text.insert("end", reply + "\n", "content")
+        meta = f"引用 {sender}"
+        if quote_time:
+            meta += f"  {quote_time}"
+        self.message_text.insert("end", f"│ {meta}：", "quote_header")
+        self.message_text.insert("end", summary + "\n\n", "quote_body")
+
+    def _insert_forward_message(self, message: dict) -> None:
+        forward = message.get("forward") if isinstance(message.get("forward"), dict) else {}
+        title = str(forward.get("title") or "聊天记录")
+        nested = forward.get("messages") if isinstance(forward.get("messages"), list) else []
+        description = str(forward.get("desc") or "")
+        self.message_text.insert(
+            "end",
+            f"聊天记录：{title}  ·  {len(nested)} 条\n",
+            "forward_title",
+        )
+        if nested:
+            self._insert_forward_items(nested, level=0)
+        elif description:
+            self.message_text.insert("end", f"  {description}\n", "forward_body")
+        else:
+            self.message_text.insert("end", "  没有可展开的消息内容。\n", "forward_notice")
+        self.message_text.insert("end", "\n", "forward_body")
+
+    def _insert_forward_items(self, items: list[dict], level: int) -> None:
+        max_items = 200
+        indent = "    " * (level + 1)
+        for index, item in enumerate(items[:max_items], start=1):
+            sender = str(item.get("sender") or "未知")
+            item_time = str(item.get("timestamp") or "")
+            label = str(item.get("type_label") or "消息")
+            header = f"{indent}{index}. {sender}"
+            if item_time:
+                header += f"  {item_time}"
+            header += f"  ·  {label}\n"
+            self.message_text.insert("end", header, "forward_header")
+            content = str(item.get("content") or "").replace("\n", "\n" + indent + "   ")
+            self.message_text.insert("end", f"{indent}   {content}\n", "forward_body")
+            nested = item.get("record") if isinstance(item.get("record"), dict) else None
+            if nested and isinstance(nested.get("messages"), list) and nested["messages"]:
+                self.message_text.insert(
+                    "end",
+                    f"{indent}   ↳ 展开嵌套聊天记录：{nested.get('title') or '聊天记录'}\n",
+                    "forward_title",
+                )
+                if level < 1:
+                    self._insert_forward_items(nested["messages"], level + 1)
+        if len(items) > max_items:
+            self.message_text.insert(
+                "end",
+                f"{indent}……其余 {len(items) - max_items} 条已保留在导出文件中\n",
+                "forward_notice",
+            )
 
     def _open_image_payload(self, payload: bytes, extension: str) -> None:
         digest = hashlib.blake2b(payload, digest_size=12).hexdigest()
