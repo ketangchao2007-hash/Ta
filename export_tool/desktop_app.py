@@ -638,6 +638,7 @@ class WeChatDesktopApp:
         *,
         error_title: str = "操作失败",
         popup_error: bool = True,
+        use_data_lock: bool = True,
     ) -> bool:
         if self.job_running:
             self.status_var.set("当前有任务正在运行，请等待完成")
@@ -651,7 +652,10 @@ class WeChatDesktopApp:
 
         def worker() -> None:
             try:
-                with exporter.DATA_LOCK:
+                if use_data_lock:
+                    with exporter.DATA_LOCK:
+                        result = function()
+                else:
                     result = function()
             except Exception as exc:  # noqa: BLE001
                 self._job_queue.put(("error", exc, traceback.format_exc()))
@@ -666,6 +670,11 @@ class WeChatDesktopApp:
             message = self._job_queue.get_nowait()
         except queue.Empty:
             self.root.after(80, self._poll_job)
+            return
+
+        if message[0] == "progress":
+            self.status_var.set(str(message[1]))
+            self.root.after(50, self._poll_job)
             return
 
         self.job_running = False
@@ -1157,7 +1166,13 @@ class WeChatDesktopApp:
                     result["saved_image_dir"] = str(destination_images)
             return result
 
-        self._run_job("正在导出当前会话…", task, self._after_single_export, error_title="导出失败")
+        self._run_job(
+            "正在导出当前会话…",
+            task,
+            self._after_single_export,
+            error_title="导出失败",
+            use_data_lock=False,
+        )
 
     def _after_single_export(self, result: dict) -> None:
         saved = result.get("saved_to") or result.get("path")
@@ -1178,6 +1193,17 @@ class WeChatDesktopApp:
         if not self.chats:
             messagebox.showinfo("没有可导出的会话", "请先同步最新聊天数据。", parent=self.root)
             return
+        export_choice = messagebox.askyesnocancel(
+            "导出全部聊天记录",
+            f"将导出 {len(self.chats)} 个会话。请选择导出方式：\n\n"
+            "是：包含本机已缓存的高清图片，文件可能达到数 GB，耗时较长。\n"
+            "否：仅导出文字、引用、合并转发等结构化记录，速度快、体积小。\n"
+            "取消：不导出。",
+            parent=self.root,
+        )
+        if export_choice is None:
+            return
+        include_images = bool(export_choice)
         target = filedialog.asksaveasfilename(
             parent=self.root,
             title="导出全部聊天记录",
@@ -1189,7 +1215,10 @@ class WeChatDesktopApp:
             return
 
         def task() -> dict:
-            result = exporter.export_all_chats()
+            result = exporter.export_all_chats(
+                progress=lambda message: self._job_queue.put(("progress", message)),
+                include_images=include_images,
+            )
             source = Path(result["path"])
             destination = Path(target)
             if source.resolve() != destination.resolve():
@@ -1197,16 +1226,25 @@ class WeChatDesktopApp:
             result["saved_to"] = str(destination)
             return result
 
-        self._run_job("正在导出全部会话，可能需要几分钟…", task, self._after_all_export, error_title="全部导出失败")
+        self._run_job(
+            "正在准备全部导出…",
+            task,
+            self._after_all_export,
+            error_title="全部导出失败",
+            use_data_lock=False,
+        )
 
     def _after_all_export(self, result: dict) -> None:
         saved = result.get("saved_to") or result.get("path")
         self.status_var.set(f"全部导出完成：{saved}")
+        size = int(result.get("size_bytes") or 0)
+        size_text = f"{size / (1024 ** 3):.2f} GB" if size >= 1024 ** 3 else f"{size / (1024 ** 2):.1f} MB"
         messagebox.showinfo(
             "全部导出完成",
             f"会话：{int(result.get('chat_count') or 0)} 个\n"
             f"消息：{int(result.get('message_count') or 0):,} 条\n"
             f"图片：{int(result.get('image_count') or 0):,} 张\n"
+            f"大小：{size_text}\n"
             f"失败会话：{int(result.get('failed_chat_count') or 0)} 个\n\n{saved}",
             parent=self.root,
         )

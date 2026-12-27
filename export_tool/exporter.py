@@ -1104,7 +1104,7 @@ def load_image(username, message, account_root=None, with_meta=False):
     raise image_decoder.ImageDecodeError("无法解码该图片")
 
 
-def export_all_chats():
+def export_all_chats(progress=None, include_images=True):
     """Export every conversation into one ZIP, one JSON per chat."""
     if not (DECRYPTED_DIR / "message").exists():
         raise RuntimeError("还没有解密消息数据库，请先点击“解密数据库”。")
@@ -1137,8 +1137,18 @@ def export_all_chats():
             compresslevel=6,
             allowZip64=True,
         ) as archive:
-            for summary in chats:
+            total_chats = len(chats)
+            for chat_index, summary in enumerate(chats, start=1):
                 username = summary["username"]
+                if progress is not None:
+                    try:
+                        progress(
+                            f"正在导出 {chat_index}/{total_chats}："
+                            f"{summary.get('display_name') or username}  "
+                            f"已导出 {len(index_entries)} 个会话、{total_images} 张图片"
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
                 try:
                     result, contact, is_chatroom = _build_chat_export(
                         username, contacts=contacts
@@ -1156,19 +1166,20 @@ def export_all_chats():
                 archive_name = f"{folder}/{stem}.json"
                 relative_image_dir = f"{stem}_images"
                 image_count = 0
-                for message in result["messages"]:
-                    prepared = _prepare_exported_image(
-                        username,
-                        message,
-                        account_root,
-                        relative_image_dir,
-                    )
-                    if not prepared:
-                        continue
-                    file_name, data = prepared
-                    archive_image_name = f"{folder}/{relative_image_dir}/{file_name}"
-                    _write_zip_image(archive, archive_image_name, data)
-                    image_count += 1
+                if include_images:
+                    for message in result["messages"]:
+                        prepared = _prepare_exported_image(
+                            username,
+                            message,
+                            account_root,
+                            relative_image_dir,
+                        )
+                        if not prepared:
+                            continue
+                        file_name, data = prepared
+                        archive_image_name = f"{folder}/{relative_image_dir}/{file_name}"
+                        _write_zip_image(archive, archive_image_name, data)
+                        image_count += 1
                 archive.writestr(
                     archive_name,
                     json.dumps(result, ensure_ascii=False, indent=2),
@@ -1224,6 +1235,15 @@ def export_all_chats():
         if temp_path.exists():
             temp_path.unlink()
         raise
+
+    if progress is not None:
+        try:
+            progress(
+                f"全部导出完成：{len(index_entries)} 个会话、"
+                f"{total_images} 张图片、{total_messages:,} 条消息"
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     return {
         "path": str(final_path),

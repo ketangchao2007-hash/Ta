@@ -44,6 +44,7 @@ _DECODE_CACHE_BYTES = 0
 _WXGF_CACHE: OrderedDict[tuple[str, int], tuple[bytes, str]] = OrderedDict()
 _WXGF_CACHE_BYTES = 0
 _MAX_WXGF_CACHE_BYTES = 128 * 1024 * 1024
+_XOR_TABLES = tuple(bytes(value ^ key for value in range(256)) for key in range(256))
 _VOIP_LIBRARY = None
 _VOIP_LIBRARY_PATH: Path | None = None
 _VOIP_LIBRARY_FAILED = False
@@ -406,7 +407,7 @@ def _legacy_xor_decode(data: bytes) -> bytes | None:
         key = data[0] ^ magic[0]
         sample = bytes(value ^ key for value in data[:16])
         if image_extension(sample) is not None:
-            return data.translate(bytes(value ^ key for value in range(256)))
+            return data.translate(_XOR_TABLES[key])
     return None
 
 
@@ -453,7 +454,7 @@ def decode_dat(path: Path, account_root: Path, cache_file: Path) -> tuple[bytes,
             xor_key = _infer_xor_byte(tail, prefix)
         if xor_key is None:
             raise ImageDecodeError("无法确定该图片的 XOR 密钥")
-        decoded = prefix + middle + bytes(value ^ xor_key for value in tail)
+        decoded = prefix + middle + tail.translate(_XOR_TABLES[xor_key])
         extension = image_extension(decoded)
         if extension is None:
             raise ImageDecodeError("图片解密结果不是受支持的图像格式")
