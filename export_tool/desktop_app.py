@@ -8,6 +8,8 @@ copy does not need a browser runtime or a separate frontend toolchain.
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import io
 import os
 import queue
 import re
@@ -22,11 +24,14 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from PIL import Image, ImageTk
+
 import exporter
 
 
 APP_TITLE = "微信聊天记录 · 本地读取器"
 PREVIEW_LIMIT = 400
+PREVIEW_IMAGE_LIMIT = 8
 
 BG = "#0b1118"
 SIDEBAR = "#101820"
@@ -94,6 +99,7 @@ class WeChatDesktopApp:
         self._job_queue: queue.Queue = queue.Queue()
         self._preview_queue: queue.Queue = queue.Queue()
         self._preview_sequence = 0
+        self._photo_refs: list[ImageTk.PhotoImage] = []
 
         self.root.title(APP_TITLE)
         self.root.geometry("1280x820")
@@ -546,11 +552,17 @@ class WeChatDesktopApp:
             font=("Microsoft YaHei UI", 10, "italic"),
         )
         self.message_text.tag_configure("notice", foreground=WARN, font=("Microsoft YaHei UI", 9))
+        self.message_text.tag_configure(
+            "image_link",
+            foreground=ACCENT,
+            font=("Microsoft YaHei UI", 8, "underline"),
+        )
         self.message_text.tag_configure("center", justify="center", foreground=MUTED)
 
     def _set_preview_placeholder(self, text: str) -> None:
         self.message_text.configure(state="normal")
         self.message_text.delete("1.0", "end")
+        self._photo_refs.clear()
         self.message_text.insert("end", text, "center")
         self.message_text.configure(state="disabled")
 
@@ -793,6 +805,23 @@ class WeChatDesktopApp:
             try:
                 with exporter.DATA_LOCK:
                     result = exporter.load_chat(username)
+                    remaining = PREVIEW_IMAGE_LIMIT
+                    for message in reversed(result.get("messages", [])[-PREVIEW_LIMIT:]):
+                        if remaining <= 0:
+                            break
+                        media = message.get("media")
+                        if not isinstance(media, dict) or media.get("kind") != "image":
+                            continue
+                        if not media.get("cached"):
+                            continue
+                        try:
+                            data, extension = exporter.load_image(username, message)
+                        except Exception as exc:  # noqa: BLE001
+                            media["preview_error"] = str(exc)
+                            continue
+                        message["_preview_image_bytes"] = data
+                        message["_preview_image_ext"] = extension
+                        remaining -= 1
             except Exception as exc:  # noqa: BLE001
                 self._preview_queue.put((sequence, False, str(exc)))
             else:
@@ -849,11 +878,70 @@ class WeChatDesktopApp:
                 "time",
             )
             content = str(message.get("content") or "")
+            image_bytes = message.get("_preview_image_bytes")
+            if message_type == "image" and image_bytes:
+                extension = str(message.get("_preview_image_ext") or ".jpg")
+                try:
+                    image = Image.open(io.BytesIO(image_bytes))
+                    image.thumbnail((360, 280), Image.Resampling.LANCZOS)
+                    if image.mode not in ("RGB", "RGBA"):
+                        image = image.convert("RGB")
+                    photo = ImageTk.PhotoImage(image)
+                    self._photo_refs.append(photo)
+                    tag_name = f"open_image_{len(self._photo_refs)}"
+                    self.message_text.image_create("end", image=photo, padx=2, pady=2)
+                    self.message_text.insert("end", "  查看原图\n\n", ("image_link", tag_name))
+                    self.message_text.tag_bind(
+                        tag_name,
+                        "<Button-1>",
+                        lambda _event, payload=image_bytes, suffix=extension: self._open_image_payload(
+                            payload, suffix
+                        ),
+                    )
+                    self.message_text.tag_bind(
+                        tag_name,
+                        "<Enter>",
+                        lambda _event: self.message_text.configure(cursor="hand2"),
+                    )
+                    self.message_text.tag_bind(
+                        tag_name,
+                        "<Leave>",
+                        lambda _event: self.message_text.configure(cursor=""),
+                    )
+                    continue
+                except Exception as exc:  # noqa: BLE001
+                    self.message_text.insert(
+                        "end",
+                        f"[图片：当前格式无法预览（{exc}）]\n\n",
+                        "placeholder",
+                    )
+                    continue
+            if message_type == "image":
+                media = message.get("media") if isinstance(message.get("media"), dict) else {}
+                if media.get("preview_error"):
+                    content = f"[图片：{media['preview_error']}]"
+                elif not media.get("cached"):
+                    content = "[图片：本机尚未缓存原图]"
+                elif content == "[图片]":
+                    content = "[图片：已缓存，可在导出中查看原图]"
             content_tag = "content" if message_type == "text" else "placeholder"
             self.message_text.insert("end", content + "\n\n", content_tag)
         self.message_text.configure(state="disabled")
         self.message_text.see("end")
         _ = meta
+
+    def _open_image_payload(self, payload: bytes, extension: str) -> None:
+        digest = hashlib.blake2b(payload, digest_size=12).hexdigest()
+        target_dir = exporter.DATA_DIR / "cache" / "preview_images"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        safe_extension = extension if re.fullmatch(r"\.[a-zA-Z0-9]{1,8}", extension) else ".jpg"
+        target = target_dir / f"{digest}{safe_extension}"
+        try:
+            if not target.exists():
+                target.write_bytes(payload)
+            os.startfile(str(target))
+        except OSError as exc:
+            messagebox.showerror("无法打开图片", str(exc), parent=self.root)
 
     def _clear_selected_chat(self, *, clear_chats_message: bool = False) -> None:
         self.current_username = None
@@ -960,6 +1048,16 @@ class WeChatDesktopApp:
             if source.resolve() != destination.resolve():
                 shutil.copy2(source, destination)
             result["saved_to"] = str(destination)
+            source_images = result.get("image_dir")
+            if source_images:
+                source_image_dir = Path(source_images)
+                if source_image_dir.is_dir():
+                    destination_images = destination.parent / source_image_dir.name
+                    if source_image_dir.resolve() != destination_images.resolve():
+                        if destination_images.exists():
+                            shutil.rmtree(destination_images)
+                        shutil.copytree(source_image_dir, destination_images)
+                    result["saved_image_dir"] = str(destination_images)
             return result
 
         self._run_job("正在导出当前会话…", task, self._after_single_export, error_title="导出失败")
@@ -967,9 +1065,15 @@ class WeChatDesktopApp:
     def _after_single_export(self, result: dict) -> None:
         saved = result.get("saved_to") or result.get("path")
         self.status_var.set(f"导出完成：{saved}")
+        image_count = int(result.get("image_count") or 0)
+        image_note = (
+            f"\n图片：{image_count} 张，保存在 {result.get('saved_image_dir') or result.get('image_dir')}"
+            if image_count
+            else ""
+        )
         messagebox.showinfo(
             "导出完成",
-            f"已导出 {int(result.get('message_count') or 0):,} 条消息。\n\n{saved}",
+            f"已导出 {int(result.get('message_count') or 0):,} 条消息。{image_note}\n\n{saved}",
             parent=self.root,
         )
 
@@ -1005,6 +1109,7 @@ class WeChatDesktopApp:
             "全部导出完成",
             f"会话：{int(result.get('chat_count') or 0)} 个\n"
             f"消息：{int(result.get('message_count') or 0):,} 条\n"
+            f"图片：{int(result.get('image_count') or 0):,} 张\n"
             f"失败会话：{int(result.get('failed_chat_count') or 0)} 个\n\n{saved}",
             parent=self.root,
         )
@@ -1033,7 +1138,7 @@ def _run_smoke_test() -> int:
         print(
             "SMOKE_OK "
             f"keys={state.get('key_count', 0)} decrypted={state.get('decrypted_exist', False)} "
-            f"chats={len(app.chats)}"
+            f"chats={len(app.chats)} preview_images={len(app._photo_refs)}"
         )
         return 0
     except Exception:  # noqa: BLE001

@@ -1,0 +1,4 @@
+zstandard
+cryptography
+Pillow
+pyinstaller

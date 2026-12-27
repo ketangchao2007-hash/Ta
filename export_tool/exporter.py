@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import shutil
 import sqlite3
 import sys
 import threading
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import zstandard
 
+import image_decoder
 import wcdb_key_tool_windows as wt
 
 
@@ -23,6 +25,7 @@ KEYS_FILE = DATA_DIR / "all_keys.json"
 DECRYPTED_DIR = DATA_DIR / "decrypted"
 EXPORT_DIR = DATA_DIR / "exports"
 SYNC_FILE = DATA_DIR / "sync_state.json"
+IMAGE_KEY_FILE = DATA_DIR / "image_keys.json"
 DATA_LOCK = threading.RLock()
 
 
@@ -393,6 +396,130 @@ def _safe_filename(name):
     return name.strip("._ ") or "chat"
 
 
+def _media_account_root():
+    db_dir = None
+    try:
+        db_dir = json.loads(SYNC_FILE.read_text(encoding="utf-8")).get("db_dir")
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+    db_dir = db_dir or detect_db_dir()
+    if not db_dir:
+        return None
+    path = Path(db_dir)
+    return path.parent if path.name.lower() == "db_storage" else path
+
+
+def _find_image_file(account_root, username, local_md5, month):
+    if account_root is None or not local_md5 or not month:
+        return None
+    chat_hash = hashlib.md5(username.encode("utf-8")).hexdigest()
+    image_dir = Path(account_root) / "msg" / "attach" / chat_hash / month / "Img"
+    for suffix in ("_h.dat", ".dat", "_t.dat"):
+        candidate = image_dir / f"{local_md5}{suffix}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _image_metadata_from_row(row, columns, account_root, username, timestamp):
+    packed = row["packed_info_data"] if "packed_info_data" in columns else None
+    if isinstance(packed, (bytes, bytearray)):
+        packed = _decompress(bytes(packed))
+        local_match = re.search(rb"(?i)([0-9a-f]{32})", packed)
+        local_md5 = local_match.group(1).decode("ascii").lower() if local_match else ""
+    else:
+        local_match = re.search(r"(?i)([0-9a-f]{32})", str(packed or ""))
+        local_md5 = local_match.group(1).lower() if local_match else ""
+
+    xml_text = ""
+    raw = row["message_content"] if "message_content" in columns else None
+    if raw is None and "compress_content" in columns:
+        raw = row["compress_content"]
+    if isinstance(raw, (bytes, bytearray)):
+        xml_text = _decode_text(_decompress(bytes(raw)))
+    elif raw is not None:
+        xml_text = str(raw)
+
+    original_match = re.search(r'\bmd5="([0-9a-fA-F]{32})"', xml_text)
+    original_md5 = original_match.group(1).lower() if original_match else ""
+    media = {
+        "kind": "image",
+        "local_md5": local_md5,
+        "original_md5": original_md5,
+        "cached": False,
+        "file": "",
+    }
+    for attr, key, cast in (
+        ("cdnthumbwidth", "thumb_width", int),
+        ("cdnthumbheight", "thumb_height", int),
+        ("length", "original_size", int),
+    ):
+        match = re.search(rf'\b{attr}="([0-9]+)"', xml_text)
+        if match:
+            try:
+                media[key] = cast(match.group(1))
+            except ValueError:
+                pass
+    image_path = _find_image_file(
+        account_root,
+        username,
+        local_md5 or original_md5,
+        str(timestamp or "")[:7],
+    )
+    if image_path is not None:
+        media["local_md5"] = media["local_md5"] or original_md5
+        media["cached"] = True
+        media["variant"] = "high" if image_path.name.endswith("_h.dat") else (
+            "thumbnail" if image_path.name.endswith("_t.dat") else "original"
+        )
+    return media
+
+
+def _prepare_exported_image(username, message, account_root, relative_dir):
+    media = message.get("media")
+    if not isinstance(media, dict) or media.get("kind") != "image":
+        return None
+    local_md5 = str(media.get("local_md5") or media.get("original_md5") or "")
+    image_path = _find_image_file(
+        account_root,
+        username,
+        local_md5,
+        str(message.get("timestamp") or "")[:7],
+    )
+    if image_path is None:
+        media["cached"] = False
+        return None
+    try:
+        data, extension = image_decoder.decode_dat(
+            image_path,
+            account_root,
+            IMAGE_KEY_FILE,
+        )
+    except image_decoder.ImageDecodeError as exc:
+        media["error"] = str(exc)
+        return None
+    stamp = re.sub(r"[^0-9]", "", str(message.get("timestamp") or ""))[:14] or "image"
+    file_name = f"img_{stamp}_{local_md5[:8]}{extension}"
+    media.update(
+        {
+            "cached": True,
+            "file": f"{relative_dir}/{file_name}" if relative_dir else file_name,
+            "format": extension.lstrip("."),
+            "size_bytes": len(data),
+        }
+    )
+    media.pop("error", None)
+    return file_name, data
+
+
+def _write_zip_image(archive, archive_name, data):
+    info = zipfile.ZipInfo(archive_name)
+    info.date_time = datetime.now().timetuple()[:6]
+    info.compress_type = zipfile.ZIP_STORED
+    info.external_attr = 0o600 << 16
+    archive.writestr(info, data)
+
+
 MESSAGE_TYPES = {
     1: ("text", "文本", ""),
     3: ("image", "图片", "[图片]"),
@@ -416,7 +543,7 @@ def _message_type_info(local_type):
     )
 
 
-def _build_chat_export(username, contacts=None):
+def _build_chat_export(username, contacts=None, account_root=None):
     if not (DECRYPTED_DIR / "message").exists():
         raise RuntimeError("还没有解密消息数据库，请先点击“解密数据库”。")
 
@@ -427,6 +554,7 @@ def _build_chat_export(username, contacts=None):
     is_chatroom = username.endswith("@chatroom") or str(contact.get("local_type")) == "2"
     persona_name = _display_name(contact)
     table = "Msg_" + hashlib.md5(username.encode("utf-8")).hexdigest()
+    account_root = account_root if account_root is not None else _media_account_root()
     messages = []
     type_counts = defaultdict(int)
 
@@ -464,6 +592,17 @@ def _build_chat_export(username, contacts=None):
             else:
                 content = placeholder
 
+            timestamp = _fmt_time(row["create_time"])
+            image_media = None
+            if base_type == 3:
+                image_media = _image_metadata_from_row(
+                    row,
+                    columns,
+                    account_root,
+                    username,
+                    timestamp,
+                )
+
             sender_id = row["real_sender_id"] if "real_sender_id" in columns else None
             sender_username = rowid_to_name.get(sender_id, "")
             is_self = sender_id == self_rowid
@@ -488,17 +627,18 @@ def _build_chat_export(username, contacts=None):
             else:
                 sender = persona_name or "对方"
 
-            messages.append(
-                {
-                    "sender": sender,
-                    "sender_username": sender_username or "",
-                    "is_self": is_self,
-                    "type": message_type,
-                    "type_label": type_label,
-                    "content": content,
-                    "timestamp": _fmt_time(row["create_time"]),
-                }
-            )
+            entry = {
+                "sender": sender,
+                "sender_username": sender_username or "",
+                "is_self": is_self,
+                "type": message_type,
+                "type_label": type_label,
+                "content": content,
+                "timestamp": timestamp,
+            }
+            if image_media is not None:
+                entry["media"] = image_media
+            messages.append(entry)
             type_counts[message_type] += 1
         conn.close()
 
@@ -521,8 +661,29 @@ def _build_chat_export(username, contacts=None):
 
 
 def export_chat(username):
+    ensure_dirs()
     result, contact, is_chatroom = _build_chat_export(username)
     output_path = EXPORT_DIR / f"{_safe_filename(username)}.json"
+    image_dir = EXPORT_DIR / f"{output_path.stem}_images"
+    if image_dir.exists():
+        shutil.rmtree(image_dir)
+    account_root = _media_account_root()
+    image_count = 0
+    for message in result["messages"]:
+        prepared = _prepare_exported_image(
+            username,
+            message,
+            account_root,
+            image_dir.name,
+        )
+        if not prepared:
+            continue
+        file_name, data = prepared
+        image_dir.mkdir(parents=True, exist_ok=True)
+        (image_dir / file_name).write_bytes(data)
+        image_count += 1
+    if image_count == 0 and image_dir.exists():
+        shutil.rmtree(image_dir)
     output_path.write_text(
         json.dumps(result, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -535,6 +696,8 @@ def export_chat(username):
         "message_count": result["meta"]["message_count"],
         "last_time": result["meta"]["last_message_time"],
         "file_name": output_path.name,
+        "image_count": image_count,
+        "image_dir": str(image_dir) if image_count else "",
     }
 
 
@@ -542,6 +705,24 @@ def load_chat(username):
     """Return one conversation's normalized messages without writing a file."""
     result, _contact, _is_chatroom = _build_chat_export(username)
     return result
+
+
+def load_image(username, message, account_root=None):
+    """Decode one image message into its original image bytes and extension."""
+    media = message.get("media") if isinstance(message, dict) else None
+    if not isinstance(media, dict) or media.get("kind") != "image":
+        raise RuntimeError("这条消息不是图片")
+    local_md5 = str(media.get("local_md5") or media.get("original_md5") or "")
+    account_root = account_root if account_root is not None else _media_account_root()
+    image_path = _find_image_file(
+        account_root,
+        username,
+        local_md5,
+        str(message.get("timestamp") or "")[:7],
+    )
+    if image_path is None:
+        raise FileNotFoundError("本机没有这张图片的缓存文件")
+    return image_decoder.decode_dat(image_path, account_root, IMAGE_KEY_FILE)
 
 
 def export_all_chats():
@@ -552,6 +733,7 @@ def export_all_chats():
     ensure_dirs()
     chats = list_chats(limit=1_000_000)
     contacts = _read_contacts(DECRYPTED_DIR / "contact" / "contact.db")
+    account_root = _media_account_root()
     exported_at = datetime.now().astimezone().isoformat(timespec="seconds")
     filename_time = datetime.now().strftime("%Y%m%d_%H%M%S")
     final_path = EXPORT_DIR / f"Ta_全部聊天记录_{filename_time}.zip"
@@ -559,6 +741,7 @@ def export_all_chats():
     index_entries = []
     failures = []
     total_messages = 0
+    total_images = 0
     chatroom_count = 0
     single_count = 0
     latest_time = ""
@@ -587,10 +770,26 @@ def export_all_chats():
 
                 display_name = _display_name(contact) or username
                 folder = "群聊" if is_chatroom else "单聊"
-                archive_name = (
-                    f"{folder}/{_safe_filename(display_name)}__"
-                    f"{_safe_filename(username)}.json"
+                stem = (
+                    f"{_safe_filename(display_name)}__"
+                    f"{_safe_filename(username)}"
                 )
+                archive_name = f"{folder}/{stem}.json"
+                relative_image_dir = f"{stem}_images"
+                image_count = 0
+                for message in result["messages"]:
+                    prepared = _prepare_exported_image(
+                        username,
+                        message,
+                        account_root,
+                        relative_image_dir,
+                    )
+                    if not prepared:
+                        continue
+                    file_name, data = prepared
+                    archive_image_name = f"{folder}/{relative_image_dir}/{file_name}"
+                    _write_zip_image(archive, archive_image_name, data)
+                    image_count += 1
                 archive.writestr(
                     archive_name,
                     json.dumps(result, ensure_ascii=False, indent=2),
@@ -599,6 +798,7 @@ def export_all_chats():
                 count = int(result["meta"]["message_count"])
                 last_time = str(result["meta"]["last_message_time"] or "")
                 total_messages += count
+                total_images += image_count
                 for message_type, type_count in result["meta"][
                     "message_type_counts"
                 ].items():
@@ -614,6 +814,7 @@ def export_all_chats():
                         "display_name": display_name,
                         "is_chatroom": is_chatroom,
                         "message_count": count,
+                        "image_count": image_count,
                         "last_message_time": last_time,
                     }
                 )
@@ -626,6 +827,7 @@ def export_all_chats():
                     "chatroom_count": chatroom_count,
                     "single_chat_count": single_count,
                     "message_count": total_messages,
+                    "image_count": total_images,
                     "message_type_counts": dict(type_totals),
                     "latest_message_time": latest_time,
                     "failed_chat_count": len(failures),
@@ -651,6 +853,7 @@ def export_all_chats():
         "chatroom_count": chatroom_count,
         "single_chat_count": single_count,
         "message_count": total_messages,
+        "image_count": total_images,
         "latest_message_time": latest_time,
         "failed_chat_count": len(failures),
         "size_bytes": final_path.stat().st_size,
