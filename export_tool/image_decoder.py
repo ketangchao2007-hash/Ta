@@ -14,7 +14,9 @@ import json
 import os
 import re
 import struct
+import threading
 import time
+import ctypes
 from collections import OrderedDict
 from pathlib import Path
 
@@ -39,6 +41,13 @@ _XOR_CACHE: dict[tuple[str, str], int] = {}
 _DECODE_CACHE: OrderedDict[tuple[str, int, int, str], tuple[bytes, str]] = OrderedDict()
 _MAX_DECODE_CACHE_BYTES = 128 * 1024 * 1024
 _DECODE_CACHE_BYTES = 0
+_WXGF_CACHE: OrderedDict[tuple[str, int], tuple[bytes, str]] = OrderedDict()
+_WXGF_CACHE_BYTES = 0
+_MAX_WXGF_CACHE_BYTES = 128 * 1024 * 1024
+_VOIP_LIBRARY = None
+_VOIP_LIBRARY_PATH: Path | None = None
+_VOIP_LIBRARY_FAILED = False
+_VOIP_LOCK = threading.Lock()
 
 
 class ImageDecodeError(RuntimeError):
@@ -231,6 +240,141 @@ def get_image_aes_key(account_root: Path, sample_path: Path, cache_file: Path) -
         _save_key_cache(cache_file, account, candidate, xor_key)
         return candidate
     return None
+
+
+def _voip_dll_candidates() -> list[Path]:
+    candidates: list[Path] = []
+    configured = os.environ.get("TA_VOIPENGINE_DLL")
+    if configured:
+        path = Path(configured)
+        if path.is_file():
+            return [path]
+
+    try:
+        import psutil
+
+        for process in psutil.process_iter(["name", "exe"]):
+            try:
+                if str(process.info.get("name") or "").lower() not in {"weixin.exe", "wechat.exe"}:
+                    continue
+                executable = process.info.get("exe")
+                if not executable:
+                    continue
+                root = Path(executable).resolve().parent
+                candidates.extend(root.glob("VoipEngine.dll"))
+                candidates.extend(root.glob("*/VoipEngine.dll"))
+            except (OSError, RuntimeError):
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+
+    if not candidates:
+        for base in (
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+            Path(r"D:\Program Files"),
+            Path(r"D:\Program Files (x86)"),
+        ):
+            for product in ("Weixin", "Tencent/Weixin", "WeChat", "Tencent/WeChat"):
+                root = base / product
+                if not root.is_dir():
+                    continue
+                candidates.extend(root.glob("VoipEngine.dll"))
+                candidates.extend(root.glob("*/VoipEngine.dll"))
+    unique = {str(path.resolve()): path.resolve() for path in candidates if path.is_file()}
+    return sorted(unique.values(), key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+def _load_voip_library():
+    global _VOIP_LIBRARY, _VOIP_LIBRARY_PATH, _VOIP_LIBRARY_FAILED
+    if _VOIP_LIBRARY is not None:
+        return _VOIP_LIBRARY
+    if _VOIP_LIBRARY_FAILED:
+        raise ImageDecodeError("未找到可用的微信 WXGF 高清解码组件 VoipEngine.dll")
+    candidates = _voip_dll_candidates()
+    if not candidates:
+        _VOIP_LIBRARY_FAILED = True
+        raise ImageDecodeError("未找到微信安装目录中的 VoipEngine.dll")
+    last_error = None
+    for path in candidates:
+        try:
+            library = ctypes.WinDLL(str(path))
+            get_info = library.wxam_dec_getWXGFInfo_5
+            get_info.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+            get_info.restype = ctypes.c_int
+            decode = library.wxam_dec_wxam2pic_5
+            decode.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.c_void_p,
+            ]
+            decode.restype = ctypes.c_int
+            _VOIP_LIBRARY = library
+            _VOIP_LIBRARY_PATH = path
+            return library
+        except (OSError, AttributeError) as exc:
+            last_error = exc
+            continue
+    _VOIP_LIBRARY_FAILED = True
+    raise ImageDecodeError(f"无法加载微信 WXGF 解码组件：{last_error or '未知错误'}")
+
+
+def decode_wxgf(data: bytes) -> tuple[bytes, str]:
+    """Decode WeChat's proprietary WXGF image into JPEG/PNG/GIF bytes."""
+    if not isinstance(data, (bytes, bytearray)) or not bytes(data).startswith(b"wxgf"):
+        raise ImageDecodeError("不是有效的 WXGF 图片")
+    data = bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    cache_key = (digest, len(data))
+    cached = _WXGF_CACHE.get(cache_key)
+    if cached is not None:
+        _WXGF_CACHE.move_to_end(cache_key)
+        return cached
+
+    global _WXGF_CACHE_BYTES
+    with _VOIP_LOCK:
+        library = _load_voip_library()
+        input_buffer = ctypes.create_string_buffer(data, len(data))
+        info = (ctypes.c_int * 13)()
+        result = library.wxam_dec_getWXGFInfo_5(
+            ctypes.addressof(input_buffer),
+            len(data),
+            ctypes.addressof(info),
+        )
+        if result != 0 or info[0] <= 0 or info[1] <= 0 or info[2] <= 0:
+            raise ImageDecodeError(f"WXGF 元数据解析失败：code={result}, info={list(info)[:4]}")
+        width, height, frames, has_alpha = info[0], info[1], info[2], bool(info[3])
+        if width > 32768 or height > 32768 or frames > 10000:
+            raise ImageDecodeError("WXGF 图片尺寸或帧数异常")
+
+        mode = 3 if frames > 1 else (1 if has_alpha else 0)
+        config = (ctypes.c_int * 8)()
+        config[0] = mode
+        max_output = 64 * 1024 * 1024
+        output_buffer = ctypes.create_string_buffer(max_output)
+        output_size = ctypes.c_int(max_output)
+        result = library.wxam_dec_wxam2pic_5(
+            ctypes.addressof(input_buffer),
+            len(data),
+            ctypes.addressof(output_buffer),
+            ctypes.byref(output_size),
+            ctypes.addressof(config),
+        )
+        if result != 0 or not 0 < output_size.value <= max_output:
+            raise ImageDecodeError(f"WXGF 高清解码失败：code={result}, size={output_size.value}")
+        decoded = output_buffer.raw[: output_size.value]
+        extension = image_extension(decoded)
+        if extension not in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}:
+            raise ImageDecodeError("WXGF 解码结果不是受支持的图片格式")
+
+    _WXGF_CACHE[cache_key] = (decoded, extension)
+    _WXGF_CACHE_BYTES += len(decoded)
+    while _WXGF_CACHE_BYTES > _MAX_WXGF_CACHE_BYTES and len(_WXGF_CACHE) > 1:
+        _old_key, old_value = _WXGF_CACHE.popitem(last=False)
+        _WXGF_CACHE_BYTES -= len(old_value[0])
+    return decoded, extension
 
 
 def _infer_xor_byte(tail: bytes, prefix: bytes) -> int | None:

@@ -1023,6 +1023,9 @@ def load_image(username, message, account_root=None, with_meta=False):
     primary_data = None
     primary_extension = ""
     primary_error = None
+    primary_original_extension = ""
+    converted_from_wxgf = False
+    wxgf_error = None
     if image_path is not None:
         try:
             primary_data, primary_extension = image_decoder.decode_dat(
@@ -1030,13 +1033,21 @@ def load_image(username, message, account_root=None, with_meta=False):
                 account_root,
                 IMAGE_KEY_FILE,
             )
+            primary_original_extension = primary_extension
         except image_decoder.ImageDecodeError as exc:
             primary_error = exc
+    if primary_data is not None and primary_extension.lower() == ".wxgf":
+        try:
+            primary_data, primary_extension = image_decoder.decode_wxgf(primary_data)
+            converted_from_wxgf = True
+        except image_decoder.ImageDecodeError as exc:
+            wxgf_error = exc
     if primary_data is not None and primary_extension.lower() in _VIEWABLE_IMAGE_EXTENSIONS:
         if with_meta:
             return primary_data, primary_extension, {
                 "variant": "thumbnail" if image_path.name.endswith("_t.dat") else "original",
-                "original_format": primary_extension.lstrip("."),
+                "original_format": "wxgf" if converted_from_wxgf else primary_extension.lstrip("."),
+                "decoded_from_wxgf": converted_from_wxgf,
             }
         return primary_data, primary_extension
 
@@ -1058,18 +1069,22 @@ def load_image(username, message, account_root=None, with_meta=False):
             thumb_data, thumb_extension = None, ""
         if thumb_data is not None and thumb_extension.lower() in _VIEWABLE_IMAGE_EXTENSIONS:
             if with_meta:
-                return thumb_data, thumb_extension, {
+                meta = {
                     "variant": "thumbnail",
-                    "original_format": (primary_extension or ".bin").lstrip("."),
+                    "original_format": (primary_original_extension or primary_extension or ".bin").lstrip("."),
                     "fallback": True,
                 }
+                if wxgf_error is not None:
+                    meta["fallback_reason"] = str(wxgf_error)
+                return thumb_data, thumb_extension, meta
             return thumb_data, thumb_extension
 
     if primary_data is not None:
         if with_meta:
             return primary_data, primary_extension, {
                 "variant": "thumbnail" if image_path.name.endswith("_t.dat") else "original",
-                "original_format": primary_extension.lstrip("."),
+                "original_format": (primary_original_extension or primary_extension).lstrip("."),
+                "decoded_from_wxgf": converted_from_wxgf,
             }
         return primary_data, primary_extension
     if primary_error is not None:
