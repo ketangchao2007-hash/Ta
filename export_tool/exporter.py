@@ -410,6 +410,17 @@ def _media_account_root():
     return path.parent if path.name.lower() == "db_storage" else path
 
 
+def _account_username_candidates(account_root):
+    if account_root is None:
+        return []
+    name = Path(account_root).name
+    candidates = [name]
+    match = re.match(r"^(wxid_[A-Za-z0-9]+)_[0-9a-fA-F]{4,8}$", name)
+    if match:
+        candidates.insert(0, match.group(1))
+    return list(dict.fromkeys(candidates))
+
+
 def _find_image_file(account_root, username, local_md5, month, suffixes=None):
     if account_root is None or not local_md5 or not month:
         return None
@@ -812,6 +823,7 @@ def _build_chat_export(username, contacts=None, account_root=None):
     persona_name = _display_name(contact)
     table = "Msg_" + hashlib.md5(username.encode("utf-8")).hexdigest()
     account_root = account_root if account_root is not None else _media_account_root()
+    self_username_candidates = set(_account_username_candidates(account_root))
     messages = []
     type_counts = defaultdict(int)
 
@@ -826,7 +838,7 @@ def _build_chat_export(username, contacts=None, account_root=None):
         self_rowid = None
         for row in conn.execute("select rowid, user_name, is_session from Name2Id"):
             rowid_to_name[row["rowid"]] = row["user_name"]
-            if row["is_session"] == 0:
+            if self_rowid is None and row["user_name"] in self_username_candidates:
                 self_rowid = row["rowid"]
 
         columns = [r[1] for r in conn.execute(f'pragma table_info("{table}")')]
